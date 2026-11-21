@@ -1,6 +1,11 @@
 #ifndef KFSW_PLATFORM_TIME_H
 #define KFSW_PLATFORM_TIME_H
 
+/**
+ * @addtogroup kfsw_platform_time
+ * @{
+ */
+
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -28,5 +33,7 @@ uint64_t kfsw_time_monotonic_us(void);
 #ifdef __cplusplus
 }
 #endif
+
+/** @} */
 
 #endif

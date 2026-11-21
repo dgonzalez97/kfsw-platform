@@ -1,6 +1,12 @@
 #ifndef KFSW_PLATFORM_SEMIHOST_H
 #define KFSW_PLATFORM_SEMIHOST_H
 
+/**
+ * @defgroup kfsw_platform_semihost Semihost output
+ * @ingroup kfsw_platform
+ * @{
+ */
+
 #include <stddef.h>
 
 #define KFSW_SEMIHOST_MAX_WRITE 256U
@@ -29,5 +35,7 @@ int kfsw_semihost_write(const char *text, size_t size);
 #ifdef __cplusplus
 }
 #endif
+
+/** @} */
 
 #endif

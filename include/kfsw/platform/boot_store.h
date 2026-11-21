@@ -1,6 +1,12 @@
 #ifndef KFSW_PLATFORM_BOOT_STORE_H
 #define KFSW_PLATFORM_BOOT_STORE_H
 
+/**
+ * @defgroup kfsw_platform_boot_store Early boot flash store
+ * @ingroup kfsw_platform
+ * @{
+ */
+
 #include <stdint.h>
 
 /**
@@ -12,5 +18,7 @@ int kfsw_boot_store_open(void);
 int kfsw_boot_store_read(uint8_t *left, uint8_t *maximum);
 /** Persist both budget bytes atomically; negative errno on failure. */
 int kfsw_boot_store_write(uint8_t left, uint8_t maximum);
+
+/** @} */
 
 #endif

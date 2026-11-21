@@ -1,6 +1,11 @@
 #ifndef KFSW_PLATFORM_RESET_H
 #define KFSW_PLATFORM_RESET_H
 
+/**
+ * @addtogroup kfsw_platform_reset
+ * @{
+ */
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -43,5 +48,7 @@ const char *kfsw_platform_reset_cause_name(uint32_t cause);
 #ifdef __cplusplus
 }
 #endif
+
+/** @} */
 
 #endif
