@@ -1,6 +1,12 @@
 #ifndef KFSW_PLATFORM_HARDWARE_H
 #define KFSW_PLATFORM_HARDWARE_H
 
+/**
+ * @defgroup kfsw_platform_hardware Hardware identity
+ * @ingroup kfsw_platform
+ * @{
+ */
+
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -31,5 +37,7 @@ int kfsw_platform_get_hardware_id(char *text, size_t size);
 #ifdef __cplusplus
 }
 #endif
+
+/** @} */
 
 #endif

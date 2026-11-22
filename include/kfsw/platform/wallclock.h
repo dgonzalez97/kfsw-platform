@@ -1,6 +1,12 @@
 #ifndef KFSW_PLATFORM_WALLCLOCK_H
 #define KFSW_PLATFORM_WALLCLOCK_H
 
+/**
+ * @defgroup kfsw_platform_wallclock Wall clock
+ * @ingroup kfsw_platform
+ * @{
+ */
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -43,5 +49,7 @@ int kfsw_wallclock_set(int64_t seconds);
 #ifdef __cplusplus
 }
 #endif
+
+/** @} */
 
 #endif /* KFSW_PLATFORM_WALLCLOCK_H */

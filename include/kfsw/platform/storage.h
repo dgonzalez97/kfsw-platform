@@ -1,6 +1,11 @@
 #ifndef KFSW_PLATFORM_STORAGE_H
 #define KFSW_PLATFORM_STORAGE_H
 
+/**
+ * @addtogroup kfsw_platform_storage
+ * @{
+ */
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -101,5 +106,7 @@ int kfsw_storage_get_tmp_info(struct kfsw_storage_info *info);
 #ifdef __cplusplus
 }
 #endif
+
+/** @} */
 
 #endif

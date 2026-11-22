@@ -1,6 +1,12 @@
 #ifndef KFSW_PLATFORM_LASTWORDS_H
 #define KFSW_PLATFORM_LASTWORDS_H
 
+/**
+ * @defgroup kfsw_platform_lastwords Retained reset notes
+ * @ingroup kfsw_platform
+ * @{
+ */
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -76,5 +82,7 @@ int kfsw_lastwords_watch_supply(void);
 #ifdef __cplusplus
 }
 #endif
+
+/** @} */
 
 #endif /* KFSW_PLATFORM_LASTWORDS_H */
