@@ -15,7 +15,11 @@
  * Mount errors are returned without formatting or automatic repair.
  */
 int kfsw_boot_store_open(void);
-/** Read both budget bytes atomically. Returns -ENOENT for an empty store. */
+/**
+ * Read both budget bytes atomically: the newest record in NVS history that is
+ * intact and sensible (max 3, 5 or 10; left <= max). Returns -ENOENT for an
+ * empty store and -EBADMSG when every kept record is damaged.
+ */
 int kfsw_boot_store_read(uint8_t *left, uint8_t *maximum);
 /** Persist both budget bytes atomically; negative errno on failure. */
 int kfsw_boot_store_write(uint8_t left, uint8_t maximum);

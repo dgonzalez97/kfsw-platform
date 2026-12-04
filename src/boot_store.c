@@ -48,6 +48,22 @@ int kfsw_boot_store_open(void)
 	return result;
 }
 
+static bool budget_record_valid(const uint8_t *record, ssize_t length)
+{
+	const uint8_t left = record[2];
+	const uint8_t maximum = record[3];
+
+	return length == RECORD_SIZE && record[0] == 'B' && record[1] == 1U &&
+	       sys_get_le32(&record[4]) == crc32_ieee(record, 4U) &&
+	       (maximum == 3U || maximum == 5U || maximum == 10U) && left <= maximum;
+}
+
+/*
+ * Newest valid record, walking NVS history (B204): a damaged latest record
+ * continues from the last good count instead of granting a failing image a
+ * full budget again. -ENOENT when nothing was ever written; -EBADMSG when
+ * every kept entry is damaged (the caller then uses the compiled maximum).
+ */
 int kfsw_boot_store_read(uint8_t *left, uint8_t *maximum)
 {
 	uint8_t record[RECORD_SIZE];
@@ -56,17 +72,21 @@ int kfsw_boot_store_read(uint8_t *left, uint8_t *maximum)
 	if (!ready) {
 		return -ENODEV;
 	}
-	result = nvs_read(&store, STORE_ID, record, sizeof(record));
-	if (result < 0) {
-		return (int)result;
+	for (uint16_t age = 0U; age <= CONFIG_KFSW_BOOT_STORE_HISTORY_MAX; age++) {
+		result = nvs_read_hist(&store, STORE_ID, record, sizeof(record), age);
+		if (result == -ENOENT) {
+			return (age == 0U) ? -ENOENT : -EBADMSG;
+		}
+		if (result < 0) {
+			return (int)result;
+		}
+		if (budget_record_valid(record, result)) {
+			*left = record[2];
+			*maximum = record[3];
+			return 0;
+		}
 	}
-	if (result != sizeof(record) || record[0] != 'B' || record[1] != 1U ||
-	    sys_get_le32(&record[4]) != crc32_ieee(record, 4U)) {
-		return -EBADMSG;
-	}
-	*left = record[2];
-	*maximum = record[3];
-	return 0;
+	return -EBADMSG;
 }
 
 int kfsw_boot_store_write(uint8_t left, uint8_t maximum)

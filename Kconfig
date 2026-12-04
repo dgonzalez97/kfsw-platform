@@ -9,6 +9,17 @@ config KFSW_BOOT_STORE
 	  boot budget and Golden installation guard before application startup.
 	  Mount failures remain unavailable until authorized repair; never format.
 
+config KFSW_BOOT_STORE_HISTORY_MAX
+	int "Older budget records tried when the newest is damaged"
+	depends on KFSW_BOOT_STORE
+	default 8
+	range 0 64
+	help
+	  A damaged budget record continues from the newest good one still in
+	  NVS history; only when none is left does the budget restart from the
+	  compiled maximum. NVS garbage collection bounds how much history the
+	  two pages actually keep.
+
 config KFSW_SEMIHOST
 	bool "Guarded debugger semihost sink"
 	default n
