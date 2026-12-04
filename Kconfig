@@ -6,7 +6,8 @@ config KFSW_BOOT_STORE
 	select NVS
 	help
 	  Two erase pages selected by kfsw,boot-budget-partition. Stores the
-	  boot budget before filesystems and application services start.
+	  boot budget and Golden installation guard before application startup.
+	  Mount failures remain unavailable until authorized repair; never format.
 
 config KFSW_SEMIHOST
 	bool "Guarded debugger semihost sink"

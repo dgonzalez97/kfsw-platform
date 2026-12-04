@@ -10,7 +10,11 @@
 
 #define STORE_NODE DT_CHOSEN(kfsw_boot_budget_partition)
 #define STORE_ID 1U
+#define GOLDEN_ID 2U
 #define RECORD_SIZE 8U
+
+BUILD_ASSERT(!IS_ENABLED(CONFIG_NVS_INIT_BAD_MEMORY_REGION),
+	     "Early boot history must not be formatted on mount failure");
 
 static struct nvs_fs store;
 static bool ready;
@@ -38,14 +42,6 @@ int kfsw_boot_store_open(void)
 		store.sector_size = (uint16_t)page.size;
 		store.sector_count = 2U;
 		result = nvs_mount(&store);
-	}
-	/* NVS refuses both sectors closed and a damaged write area for good. An
-	   empty store reads as a full budget, so erasing is the safe way out. */
-	if ((result == -EDEADLK) || (result == -ESPIPE)) {
-		result = flash_area_flatten(area, 0, area->fa_size);
-		if (result == 0) {
-			result = nvs_mount(&store);
-		}
 	}
 	flash_area_close(area);
 	ready = result == 0;
@@ -84,4 +80,40 @@ int kfsw_boot_store_write(uint8_t left, uint8_t maximum)
 	sys_put_le32(crc32_ieee(record, 4U), &record[4]);
 	result = nvs_write(&store, STORE_ID, record, sizeof(record));
 	return result < 0 ? (int)result : 0;
+}
+
+int kfsw_boot_store_read_golden_pending(bool *pending)
+{
+	uint8_t record[RECORD_SIZE];
+	ssize_t result;
+
+	if (!ready) {
+		return -ENODEV;
+	}
+	result = nvs_read(&store, GOLDEN_ID, record, sizeof(record));
+	if (result < 0) {
+		return (int)result;
+	}
+	if (result != sizeof(record) || record[0] != 'G' || record[1] != 1U || record[2] > 1U ||
+	    record[3] != 0U || sys_get_le32(&record[4]) != crc32_ieee(record, 4U)) {
+		return -EBADMSG;
+	}
+	*pending = record[2] != 0U;
+	return 0;
+}
+
+int kfsw_boot_store_write_golden_pending(bool pending)
+{
+	uint8_t record[RECORD_SIZE] = {'G', 1U, pending ? 1U : 0U, 0U};
+	ssize_t result;
+
+	if (!ready) {
+		return -ENODEV;
+	}
+	sys_put_le32(crc32_ieee(record, 4U), &record[4]);
+	result = nvs_write(&store, GOLDEN_ID, record, sizeof(record));
+	if (result < 0) {
+		return (int)result;
+	}
+	return result == 0 || result == sizeof(record) ? 0 : -EIO;
 }

@@ -48,31 +48,27 @@ A ground node reaching three boards over two links, each reporting its ID:
 
 ## Boot store
 
-`CONFIG_KFSW_BOOT_STORE` keeps one small record in its own two-page flash
-partition, chosen by `kfsw,boot-budget-partition`, as an NVS store rather than a
-file. It is opened, read and written at `POST_KERNEL` level, before `main()`
-mounts a filesystem, so a node whose filesystem is unusable still has it.
+`CONFIG_KFSW_BOOT_STORE` keeps the boot budget and Golden installation guard in
+one two-page NVS partition, chosen by `kfsw,boot-budget-partition`. It opens at
+`POST_KERNEL`, before filesystem mounting, so filesystem failure cannot remove
+the installation history.
 
-```text
-  kfsw_boot_store_open()    mount, or erase and mount again
-  kfsw_boot_store_read()    both budget bytes, atomically
-  kfsw_boot_store_write()   both budget bytes, atomically
-```
+Budget ID 1 retains its eight-byte format: magic, version, remaining attempts,
+maximum and CRC32. A malformed budget record returns `-EBADMSG`; the budget
+service can restart that count from its compiled maximum independently of the
+guard.
 
-The record is eight bytes: a magic, a version, the two values and a CRC32 the
-reader checks. A record that fails the check returns `-EBADMSG` and the caller
-decides; the boot budget service restarts from the compiled maximum rather than
-switching recovery off for the rest of the mission.
+Guard ID 2 is eight bytes: `'G'`, version `1`, pending `0` or `1`, reserved `0`,
+and little-endian CRC32 of the first four bytes. An absent guard returns
+`-ENOENT`, permitting fresh and legacy stores. Invalid length, fields or CRC
+return `-EBADMSG`. The platform API reads and writes this record atomically.
 
-NVS refuses a store whose sectors are both closed, or whose write area is
-damaged, and refuses it for good. Those two cases (`-EDEADLK`, `-ESPIPE`) are
-treated as a damaged store: the partition is erased and mounted again, because
-an empty store reads as a full budget and that is the safe way out. The
-partition must be two erase pages, since NVS needs a spare sector to compact
-into.
-
-Opening is idempotent. Once a store is open it stays open, so the erase path is
-reachable only on the first open of a boot.
+Mount failures, including `-EDEADLK` and `-ESPIPE`, are returned without
+formatting. Both budget and guard remain unavailable until authorized repair.
+Automatic erasure could lose a pending installation across a power cut, so
+`CONFIG_NVS_INIT_BAD_MEMORY_REGION` is rejected at build time. The partition
+must contain two erase pages for NVS compaction. Opening an open store is
+idempotent; no separate guard mount is needed.
 
 ## Last words
 
