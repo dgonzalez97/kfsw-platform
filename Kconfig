@@ -1,12 +1,40 @@
 menu "K-FSW platform"
 
+DT_CHOSEN_KFSW_GOLDEN := kfsw,golden-partition
+DT_CHOSEN_KFSW_BUDGET := kfsw,boot-budget-partition
+
+config KFSW_MCUBOOT_HOOK
+	bool "Count attempts and start Golden inside MCUboot"
+	depends on MCUBOOT && BOOT_SWAP_USING_OFFSET
+	depends on $(dt_chosen_enabled,$(DT_CHOSEN_KFSW_GOLDEN))
+	depends on $(dt_chosen_enabled,$(DT_CHOSEN_KFSW_BUDGET))
+	default y
+	select BOOT_GO_HOOKS
+	select BOOT_VALIDATE_SLOT0
+	select FLASH_MAP
+	select FLASH_PAGE_LAYOUT
+	select KFSW_BOOT_STORE
+	help
+	  Complete swaps and reverts, then spend one attempt before jumping.
+	  At zero budget or with an invalid primary, validate and execute Golden
+	  in place. Commanded resets also spend an attempt.
+
+config KFSW_BOOT_ATTEMPTS_MAX
+	int "Compiled boot attempt limit (3, 5 or 10)"
+	default 3
+	range 3 10
+	help
+	  Default for boot_attempts_max in both MCUboot and the application.
+	  Only 3, 5 and 10 are supported. Ground writes, activation and a stable
+	  flight run may refill it; Golden stays latched until ground or activation.
+
 config KFSW_BOOT_STORE
 	bool "Early boot flash record"
 	depends on FLASH_MAP && FLASH_PAGE_LAYOUT
 	select NVS
 	help
 	  Two erase pages selected by kfsw,boot-budget-partition. Stores the
-	  boot budget and Golden installation guard before application startup.
+	  boot budget and Golden entry evidence before application startup.
 	  Mount failures remain unavailable until authorized repair; never format.
 
 config KFSW_BOOT_STORE_HISTORY_MAX

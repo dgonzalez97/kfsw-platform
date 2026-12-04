@@ -7,7 +7,7 @@
  * @{
  */
 
-#include <stdbool.h>
+#include <kfsw/platform/boot_choice.h>
 #include <stdint.h>
 
 /**
@@ -24,10 +24,10 @@ int kfsw_boot_store_read(uint8_t *left, uint8_t *maximum);
 /** Persist both budget bytes atomically; negative errno on failure. */
 int kfsw_boot_store_write(uint8_t left, uint8_t maximum);
 
-/** Read the guard; -ENOENT means absent, -EBADMSG means malformed. */
-int kfsw_boot_store_read_golden_pending(bool *pending);
-/** Persist the guard atomically; negative errno on failure. */
-int kfsw_boot_store_write_golden_pending(bool pending);
+/** Read entry evidence from NVS ID 3; newest valid history wins. */
+int kfsw_boot_store_read_entry(struct kfsw_boot_entry *entry);
+/** Persist entry evidence atomically. Legacy ID 2 is reserved and never read. */
+int kfsw_boot_store_write_entry(const struct kfsw_boot_entry *entry);
 
 /** @} */
 

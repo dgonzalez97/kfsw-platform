@@ -10,7 +10,8 @@
 
 #define STORE_NODE DT_CHOSEN(kfsw_boot_budget_partition)
 #define STORE_ID 1U
-#define GOLDEN_ID 2U
+#define ENTRY_ID 3U
+#define ENTRY_SIZE 10U
 #define RECORD_SIZE 8U
 
 BUILD_ASSERT(!IS_ENABLED(CONFIG_NVS_INIT_BAD_MEMORY_REGION),
@@ -102,36 +103,46 @@ int kfsw_boot_store_write(uint8_t left, uint8_t maximum)
 	return result < 0 ? (int)result : 0;
 }
 
-int kfsw_boot_store_read_golden_pending(bool *pending)
+int kfsw_boot_store_read_entry(struct kfsw_boot_entry *entry)
 {
-	uint8_t record[RECORD_SIZE];
+	uint8_t record[ENTRY_SIZE];
 	ssize_t result;
 
 	if (!ready) {
 		return -ENODEV;
 	}
-	result = nvs_read(&store, GOLDEN_ID, record, sizeof(record));
-	if (result < 0) {
-		return (int)result;
+	for (uint16_t age = 0U; age <= CONFIG_KFSW_BOOT_STORE_HISTORY_MAX; age++) {
+		result = nvs_read_hist(&store, ENTRY_ID, record, sizeof(record), age);
+		if (result == -ENOENT) {
+			return age == 0U ? -ENOENT : -EBADMSG;
+		}
+		if (result < 0) {
+			return (int)result;
+		}
+		if (result == ENTRY_SIZE && record[0] == 'G' && record[1] == 2U &&
+		    record[2] <= KFSW_BOOT_GOLDEN &&
+		    record[3] <= KFSW_BOOT_REASON_PRIMARY_INVALID &&
+		    sys_get_le32(&record[6]) == crc32_ieee(record, 6U)) {
+			entry->last_image = record[2];
+			entry->reason = record[3];
+			entry->entries = sys_get_le16(&record[4]);
+			return 0;
+		}
 	}
-	if (result != sizeof(record) || record[0] != 'G' || record[1] != 1U || record[2] > 1U ||
-	    record[3] != 0U || sys_get_le32(&record[4]) != crc32_ieee(record, 4U)) {
-		return -EBADMSG;
-	}
-	*pending = record[2] != 0U;
-	return 0;
+	return -EBADMSG;
 }
 
-int kfsw_boot_store_write_golden_pending(bool pending)
+int kfsw_boot_store_write_entry(const struct kfsw_boot_entry *entry)
 {
-	uint8_t record[RECORD_SIZE] = {'G', 1U, pending ? 1U : 0U, 0U};
+	uint8_t record[ENTRY_SIZE] = {'G', 2U, entry->last_image, entry->reason};
 	ssize_t result;
 
 	if (!ready) {
 		return -ENODEV;
 	}
-	sys_put_le32(crc32_ieee(record, 4U), &record[4]);
-	result = nvs_write(&store, GOLDEN_ID, record, sizeof(record));
+	sys_put_le16(entry->entries, &record[4]);
+	sys_put_le32(crc32_ieee(record, 6U), &record[6]);
+	result = nvs_write(&store, ENTRY_ID, record, sizeof(record));
 	if (result < 0) {
 		return (int)result;
 	}

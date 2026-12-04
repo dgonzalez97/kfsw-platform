@@ -1,4 +1,5 @@
 add_library(kfsw_platform STATIC
+    src/boot_choice.c
     src/hardware.c
     src/reset.c
     src/time.c
@@ -52,3 +53,10 @@ target_sources_ifdef(CONFIG_KFSW_SEMIHOST kfsw_platform PRIVATE
 target_sources_ifdef(CONFIG_KFSW_STORAGE_ZMS_DISK kfsw_platform PRIVATE
     src/storage_zms_disk.c
 )
+
+if(CONFIG_KFSW_MCUBOOT_HOOK)
+    zephyr_library_named(kfsw_mcuboot_hook)
+    zephyr_library_sources(src/mcuboot_hook.c)
+    zephyr_library_include_directories(${ZEPHYR_MCUBOOT_MODULE_DIR}/boot/bootutil/src)
+    zephyr_library_link_libraries(MCUBOOT_BOOTUTIL kfsw::platform)
+endif()
