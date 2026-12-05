@@ -11,22 +11,63 @@
 #include <stdint.h>
 
 /**
- * Open the dedicated early-boot flash record. No filesystem is required.
- * Mount errors are returned without formatting or automatic repair.
+ * @brief Open the dedicated early-boot flash record.
+ *
+ * No filesystem is required. Mount errors are returned without formatting or
+ * automatic repair.
+ *
+ * @retval 0 The store is open.
+ * @return A negative errno from the flash or NVS driver otherwise.
  */
 int kfsw_boot_store_open(void);
+
 /**
- * Read both budget bytes atomically: the newest record in NVS history that is
- * intact and sensible (max 3, 5 or 10; left <= max). Returns -ENOENT for an
- * empty store and -EBADMSG when every kept record is damaged.
+ * @brief Read both budget bytes atomically.
+ *
+ * The result is the newest record in the NVS history that is intact and
+ * sensible: a maximum of 3, 5 or 10, and no more left than the maximum.
+ *
+ * @param[out] left Boots left in the budget.
+ * @param[out] maximum Size of the budget.
+ *
+ * @retval 0 Both bytes were read.
+ * @retval -ENOENT The store is empty.
+ * @retval -EBADMSG Every kept record is damaged.
+ * @return Another negative errno from the driver.
  */
 int kfsw_boot_store_read(uint8_t *left, uint8_t *maximum);
-/** Persist both budget bytes atomically; negative errno on failure. */
+
+/**
+ * @brief Persist both budget bytes atomically.
+ *
+ * @param left Boots left in the budget.
+ * @param maximum Size of the budget.
+ *
+ * @retval 0 Written.
+ * @return A negative errno on failure.
+ */
 int kfsw_boot_store_write(uint8_t left, uint8_t maximum);
 
-/** Read entry evidence from NVS ID 3; newest valid history wins. */
+/**
+ * @brief Read the entry evidence from NVS ID 3; the newest valid record wins.
+ *
+ * @param[out] entry Receives the evidence.
+ *
+ * @retval 0 Read.
+ * @return A negative errno when no valid record is held or the driver fails.
+ */
 int kfsw_boot_store_read_entry(struct kfsw_boot_entry *entry);
-/** Persist entry evidence atomically. Legacy ID 2 is reserved and never read. */
+
+/**
+ * @brief Persist the entry evidence atomically.
+ *
+ * The legacy NVS ID 2 stays reserved and is never read.
+ *
+ * @param entry The evidence to write.
+ *
+ * @retval 0 Written.
+ * @return A negative errno on failure.
+ */
 int kfsw_boot_store_write_entry(const struct kfsw_boot_entry *entry);
 
 /** @} */

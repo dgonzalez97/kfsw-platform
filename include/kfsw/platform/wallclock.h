@@ -4,6 +4,10 @@
 /**
  * @defgroup kfsw_platform_wallclock Wall clock
  * @ingroup kfsw_platform
+ *
+ * Wall time from the RTC named by the `kfsw,rtc` chosen node. Retention
+ * depends on the RTC, board configuration and backup supply. Without an RTC
+ * the calls return -ENOTSUP.
  * @{
  */
 
@@ -15,13 +19,10 @@ extern "C" {
 #endif
 
 /**
- * @brief Wall time from the RTC named by the `kfsw,rtc` chosen node.
+ * @brief Whether an RTC is configured.
  *
- * Retention depends on the RTC, board configuration and backup supply.
- * Without an RTC the calls return -ENOTSUP.
+ * @return True when the composition names a wall clock.
  */
-
-/** Whether an RTC is configured. */
 bool kfsw_wallclock_is_present(void);
 
 /**
