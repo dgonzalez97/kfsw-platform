@@ -5,19 +5,19 @@ DT_CHOSEN_KFSW_BUDGET := kfsw,boot-budget-partition
 
 config KFSW_MCUBOOT_HOOK
 	bool "Count attempts and start Golden inside MCUboot"
-	depends on MCUBOOT && BOOT_SWAP_USING_OFFSET
+	depends on MCUBOOT && (BOOT_SWAP_USING_OFFSET || (BOOT_FIRMWARE_LOADER && BOOT_FIRMWARE_LOADER_BOOT_MODE))
 	depends on $(dt_chosen_enabled,$(DT_CHOSEN_KFSW_GOLDEN))
-	depends on $(dt_chosen_enabled,$(DT_CHOSEN_KFSW_BUDGET))
+	depends on $(dt_chosen_enabled,$(DT_CHOSEN_KFSW_BUDGET)) || KFSW_STORAGE_ZMS
+	depends on FLASH_MAP && FLASH_PAGE_LAYOUT
 	default y
 	select BOOT_GO_HOOKS
 	select BOOT_VALIDATE_SLOT0
-	select FLASH_MAP
-	select FLASH_PAGE_LAYOUT
 	select KFSW_BOOT_STORE
 	help
-	  Complete swaps and reverts, then spend one attempt before jumping.
-	  At zero budget or with an invalid primary, validate and execute Golden
-	  in place. Commanded resets also spend an attempt.
+	  Let MCUboot validate and select images before spending an A attempt.
+	  Swap mode completes swaps/reverts and validates Golden in place.
+	  Firmware-loader mode requests retained boot mode and reboots at zero.
+	  Commanded resets also spend an attempt.
 
 config KFSW_BOOT_ATTEMPTS_MAX
 	int "Compiled boot attempt limit (3, 5 or 10)"
@@ -31,9 +31,10 @@ config KFSW_BOOT_ATTEMPTS_MAX
 config KFSW_BOOT_STORE
 	bool "Early boot flash record"
 	depends on FLASH_MAP && FLASH_PAGE_LAYOUT
-	select NVS
+	select NVS if !KFSW_STORAGE_ZMS
 	help
-	  Two erase pages selected by kfsw,boot-budget-partition. Stores the
+	  Two NVS erase pages selected by kfsw,boot-budget-partition, or the
+	  shared platform ZMS owner when enabled. Stores the
 	  boot budget and Golden entry evidence before application startup.
 	  Mount failures remain unavailable until authorized repair; never format.
 
@@ -44,8 +45,8 @@ config KFSW_BOOT_STORE_HISTORY_MAX
 	range 0 64
 	help
 	  A damaged budget record continues from the newest good one still in
-	  NVS history; only when none is left does the budget restart from the
-	  compiled maximum. NVS garbage collection bounds how much history the
+	  store history; only when none is left does the budget restart from the
+	  compiled maximum. Garbage collection bounds how much history the
 	  two pages actually keep.
 
 config KFSW_SEMIHOST
@@ -70,12 +71,23 @@ config KFSW_STORAGE
 	  partition selected by the kfsw,storage-partition devicetree chosen
 	  property. File operations continue to use Zephyr's filesystem API.
 
+DT_CHOSEN_KFSW_STORAGE := kfsw,storage-partition
+
+config KFSW_STORAGE_ZMS
+	bool "Shared persistent ZMS records"
+	depends on FLASH_MAP && FLASH_PAGE_LAYOUT && ZMS && !ZMS_ID_64BIT
+	depends on $(dt_chosen_enabled,$(DT_CHOSEN_KFSW_STORAGE))
+	select ZMS_DATA_CRC
+	help
+	  One mount owner for boot records and logical disk sectors in
+	  kfsw,storage-partition. Unknown nonblank media is refused.
+
 config KFSW_STORAGE_ZMS_DISK
 	bool "ZMS block translation for persistent storage"
 	default n
 	depends on KFSW_STORAGE && DISK_ACCESS && FS_LITTLEFS_BLK_DEV
 	depends on ZMS && !ZMS_ID_64BIT
-	select ZMS_DATA_CRC
+	select KFSW_STORAGE_ZMS
 	help
 	  Opt-in 4096-byte logical sectors over exactly two physical erase
 	  sectors in kfsw,storage-partition. Unknown nonblank media is refused.
@@ -83,7 +95,7 @@ config KFSW_STORAGE_ZMS_DISK
 
 config KFSW_STORAGE_ZMS_SECTOR_COUNT
 	int "Number of logical 4096-byte sectors"
-	depends on KFSW_STORAGE_ZMS_DISK
+	depends on KFSW_STORAGE_ZMS
 	default 48
 	range 8 48
 	help

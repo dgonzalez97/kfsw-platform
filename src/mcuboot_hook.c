@@ -1,5 +1,10 @@
 #include <errno.h>
 
+#if CONFIG_BOOT_FIRMWARE_LOADER
+#include <zephyr/retention/bootmode.h>
+#include <zephyr/sys/reboot.h>
+#endif
+
 #include <zephyr/storage/flash_map.h>
 #include <bootutil/boot_hooks.h>
 #include <bootutil/bootutil.h>
@@ -24,6 +29,7 @@ BUILD_ASSERT(CONFIG_KFSW_BOOT_ATTEMPTS_MAX == 3 || CONFIG_KFSW_BOOT_ATTEMPTS_MAX
 		     CONFIG_KFSW_BOOT_ATTEMPTS_MAX == 10,
 	     "Unsupported attempt limit");
 
+#if !CONFIG_BOOT_FIRMWARE_LOADER
 static struct image_header golden_header;
 static struct boot_loader_state golden_state;
 
@@ -98,10 +104,18 @@ static bool golden_response(struct boot_rsp *rsp)
 	return valid;
 }
 
+#endif
+
 fih_ret boot_go_hook(struct boot_rsp *rsp)
 {
 	FIH_DECLARE(result, FIH_FAILURE);
+#if !CONFIG_BOOT_FIRMWARE_LOADER
 	struct boot_swap_state swap;
+	bool golden_valid = false;
+#else
+	/* MCUboot consumes this request; remember it to avoid retrying invalid Golden. */
+	int requested = bootmode_check(BOOT_MODE_TYPE_BOOTLOADER);
+#endif
 	struct kfsw_boot_entry entry = {.last_image = KFSW_BOOT_PRIMARY};
 	uint8_t left = CONFIG_KFSW_BOOT_ATTEMPTS_MAX;
 	uint8_t maximum = CONFIG_KFSW_BOOT_ATTEMPTS_MAX;
@@ -109,13 +123,18 @@ fih_ret boot_go_hook(struct boot_rsp *rsp)
 	enum kfsw_boot_reason reason;
 	bool primary_valid;
 	bool trial = false;
-	bool golden_valid = false;
 	int status;
 	bool store_ready;
 
 	/* Finish interrupted swaps and reverts before Golden can expose FWU. */
 	FIH_CALL(boot_go, result, rsp);
 	primary_valid = FIH_EQ(result, FIH_SUCCESS);
+#if CONFIG_BOOT_FIRMWARE_LOADER
+	if (!primary_valid) {
+		FIH_RET(FIH_FAILURE);
+	}
+	bool loader_selected = rsp->br_image_off == DT_REG_ADDR(GOLDEN_NODE);
+#else
 	if (!primary_valid) {
 		/* NVS mount can finish garbage collection. Both invalid must not touch it. */
 		if (!golden_response(rsp)) {
@@ -128,6 +147,7 @@ fih_ret boot_go_hook(struct boot_rsp *rsp)
 	    boot_read_swap_state_by_id(DT_FIXED_PARTITION_ID(PRIMARY_NODE), &swap) == 0) {
 		trial = swap.magic == BOOT_MAGIC_GOOD && swap.image_ok != BOOT_FLAG_SET;
 	}
+#endif
 	status = kfsw_boot_store_open();
 	store_ready = status == 0;
 	if (store_ready) {
@@ -148,6 +168,29 @@ fih_ret boot_go_hook(struct boot_rsp *rsp)
 	enum kfsw_boot_image image =
 		kfsw_boot_choose(primary_valid, trial, left, &next_left, &reason);
 
+#if CONFIG_BOOT_FIRMWARE_LOADER
+	if (loader_selected) {
+		image = KFSW_BOOT_GOLDEN;
+		next_left = left;
+		/* A button request cannot be distinguished from invalid A by boot_go(). */
+		reason = left == 0U ? KFSW_BOOT_REASON_BUDGET : KFSW_BOOT_REASON_NONE;
+	} else if (image == KFSW_BOOT_GOLDEN) {
+		if (requested == 0 && store_ready) {
+			status = bootmode_set(BOOT_MODE_TYPE_BOOTLOADER);
+			if (status == 0) {
+				sys_reboot(SYS_REBOOT_COLD);
+				FIH_RET(FIH_FAILURE);
+			}
+			BOOT_LOG_ERR("Boot mode request failed: %d", status);
+		} else {
+			BOOT_LOG_WRN("Recovery request unavailable or Golden invalid: %d",
+				     requested);
+		}
+		/* Keep MCUboot's validated A fallback after a consumed request or write fault. */
+		image = KFSW_BOOT_PRIMARY;
+		reason = KFSW_BOOT_REASON_NONE;
+	}
+#else
 	if (image == KFSW_BOOT_GOLDEN && !golden_valid && !golden_response(rsp)) {
 		image = kfsw_boot_without_golden(primary_valid);
 		reason = KFSW_BOOT_REASON_NONE;
@@ -157,6 +200,7 @@ fih_ret boot_go_hook(struct boot_rsp *rsp)
 		/* Both invalid: let the armed watchdog reset panic, with no store writes. */
 		FIH_RET(FIH_FAILURE);
 	}
+#endif
 	if (store_ready) {
 		if (image == KFSW_BOOT_PRIMARY && kfsw_boot_store_write(next_left, maximum) != 0) {
 			BOOT_LOG_WRN("Boot budget write failed");

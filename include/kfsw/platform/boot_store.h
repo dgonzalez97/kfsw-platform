@@ -11,20 +11,20 @@
 #include <stdint.h>
 
 /**
- * @brief Open the dedicated early-boot flash record.
+ * @brief Open the early-boot flash record.
  *
  * No filesystem is required. Mount errors are returned without formatting or
  * automatic repair.
  *
  * @retval 0 The store is open.
- * @return A negative errno from the flash or NVS driver otherwise.
+ * @return A negative errno from the flash or selected store driver otherwise.
  */
 int kfsw_boot_store_open(void);
 
 /**
  * @brief Read both budget bytes atomically.
  *
- * The result is the newest record in the NVS history that is intact and
+ * The result is the newest record in the selected store history that is intact and
  * sensible: a maximum of 3, 5 or 10, and no more left than the maximum.
  *
  * @param[out] left Boots left in the budget.
@@ -49,7 +49,7 @@ int kfsw_boot_store_read(uint8_t *left, uint8_t *maximum);
 int kfsw_boot_store_write(uint8_t left, uint8_t maximum);
 
 /**
- * @brief Read the entry evidence from NVS ID 3; the newest valid record wins.
+ * @brief Read the entry evidence from the entry record; the newest valid record wins.
  *
  * @param[out] entry Receives the evidence.
  *
@@ -61,7 +61,8 @@ int kfsw_boot_store_read_entry(struct kfsw_boot_entry *entry);
 /**
  * @brief Persist the entry evidence atomically.
  *
- * The legacy NVS ID 2 stays reserved and is never read.
+ * NVS uses IDs 1 and 3, with legacy ID 2 reserved. Shared ZMS uses
+ * IDs 0x10000 and 0x10002, isolated from the disk sector IDs.
  *
  * @param entry The evidence to write.
  *
