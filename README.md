@@ -13,11 +13,51 @@ no platform setup is needed.
 | Last words | A reset note in retained RAM |
 | Boot store | A flash record read before the filesystem mounts |
 | Wall clock | Time from the selected RTC |
+| Secure random | Host or Zephyr secure entropy, with unsupported fallback |
+| Sensor workqueue | One static queue shared by default sensor consumers |
 
 The parameter tables for these values are in the application, because this
 layer sits below the parameter service.
 
 Full documentation is on the [K-FSW site](https://dgonzalez97.github.io/k-fsw/).
+
+## Board implementations
+
+Board or SoC-specific implementations live only in `boards/<board>/`, with
+that board's Kconfig and source selection. Generic Zephyr driver adapters stay
+in `src/`. Each board backend has a generic fallback for compositions without
+that hardware; it reports unsupported operation rather than assuming a match
+from the SoC family.
+
+The NUCLEO-L496ZG supply detector is selected there. Other boards use
+`kfsw_lastwords_watch_supply()`'s `-ENOTSUP` fallback, even when supply watching
+is requested. Retained reset records keep the same format on every target.
+
+## Secure random
+
+Consumers select `CONFIG_KFSW_PLATFORM_RANDOM` and call
+`kfsw_platform_random()`. `CONFIG_KFSW_PLATFORM_SECURE_RANDOM` reports whether
+the selected composition has a secure backend. Radio crypto rejects a build
+without it. The native_sim board backend uses host `getrandom()`, compiled
+with host headers. The generic backend uses Zephyr's `sys_csrand_get()` when a
+secure source is available, otherwise returns `-ENOTSUP`. Test CSPRNGs and the
+native simulator's repeatable entropy driver do not establish that capability.
+A failed call may have filled only part of the destination; discard it.
+
+## Sensor scheduling
+
+Sensor modules select `CONFIG_KFSW_SENSOR_WORKQUEUE` by default and submit
+their work to `kfsw_sensor_workqueue_get()`. The queue starts once at
+`POST_KERNEL`, before application module initialization. It allocates one
+static stack only when selected; its defaults are 1536 bytes and priority 5,
+controlled by `KFSW_SENSOR_WORKQUEUE_STACK_SIZE` and
+`KFSW_SENSOR_WORKQUEUE_PRIORITY`.
+
+A blocked sensor delays other consumers on this queue, while the system queue
+remains available to health and watchdog work. Keep hardware I/O outside cache
+locks so readers can report invalid or stale data. A module may offer a
+module-specific private queue option, default off, when measured latency
+requires isolation. Consumers must never stop or drain the shared queue.
 
 ## Reset cause
 

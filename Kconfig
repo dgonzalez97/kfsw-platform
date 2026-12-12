@@ -163,17 +163,50 @@ if KFSW_LASTWORDS
 
 config KFSW_LASTWORDS_SUPPLY_WATCH
 	bool "Watch the supply and leave a note when it dips"
-	default y if SOC_SERIES_STM32L4X
 	help
 	  Arm the supply voltage detector so a note is written when the supply
 	  drops. Whether the note survives depends on how far the voltage falls.
 
-config KFSW_LASTWORDS_PVD_LEVEL
-	hex "Detector threshold"
-	default 0x60
-	depends on KFSW_LASTWORDS_SUPPLY_WATCH && SOC_SERIES_STM32L4X
-	help
-	  Raw LL_PWR_PVDLEVEL_n value. Level 3 is about 2.5 V, above the
-	  brown-out reset level.
-
 endif # KFSW_LASTWORDS
+
+config KFSW_PLATFORM_RANDOM
+	bool
+	help
+	  Compile the platform secure random API for consumers that need it.
+	  Unsupported compositions return -ENOTSUP.
+
+config KFSW_PLATFORM_SECURE_RANDOM
+	bool
+	default y if KFSW_PLATFORM_NATIVE_RANDOM
+	default y if KFSW_PLATFORM_RANDOM && CSPRNG_ENABLED && !TEST_CSPRNG_GENERATOR && !FAKE_ENTROPY_NATIVE_SIM
+	help
+	  The selected platform random backend has a secure entropy source.
+
+config KFSW_SENSOR_WORKQUEUE
+	bool
+	help
+	  One static workqueue shared by sensor modules. Consumers select this
+	  instead of placing blocking sensor reads on the system workqueue.
+
+if KFSW_SENSOR_WORKQUEUE
+
+config KFSW_SENSOR_WORKQUEUE_STACK_SIZE
+	int "Shared sensor workqueue stack size"
+	default 1536
+	range 1024 8192
+	help
+	  Bytes available to the deepest sensor driver call on the shared queue.
+	  Measure stack margin before adding another backend.
+
+config KFSW_SENSOR_WORKQUEUE_PRIORITY
+	int "Shared sensor workqueue priority"
+	default 5
+	range 2 15
+	help
+	  Lower scheduling priority than the CSP router and health work. All
+	  consumers run serially, so a blocked driver delays other sensors.
+
+endif # KFSW_SENSOR_WORKQUEUE
+
+rsource "boards/nucleo_l496zg/Kconfig"
+rsource "boards/native_sim/Kconfig"
