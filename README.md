@@ -13,11 +13,51 @@ no platform setup is needed.
 | Last words | A reset note in retained RAM |
 | Boot store | A flash record read before the filesystem mounts |
 | Wall clock | Time from the selected RTC |
+| Secure random | Host or Zephyr secure entropy, with unsupported fallback |
+| Sensor workqueue | One static queue shared by default sensor consumers |
 
 The parameter tables for these values are in the application, because this
 layer sits below the parameter service.
 
 Full documentation is on the [K-FSW site](https://dgonzalez97.github.io/k-fsw/).
+
+## Board implementations
+
+Board or SoC-specific implementations live only in `boards/<board>/`, with
+that board's Kconfig and source selection. Generic Zephyr driver adapters stay
+in `src/`. Each board backend has a generic fallback for compositions without
+that hardware; it reports unsupported operation rather than assuming a match
+from the SoC family.
+
+The NUCLEO-L496ZG supply detector is selected there. Other boards use
+`kfsw_lastwords_watch_supply()`'s `-ENOTSUP` fallback, even when supply watching
+is requested. Retained reset records keep the same format on every target.
+
+## Secure random
+
+Consumers select `CONFIG_KFSW_PLATFORM_RANDOM` and call
+`kfsw_platform_random()`. `CONFIG_KFSW_PLATFORM_SECURE_RANDOM` reports whether
+the selected composition has a secure backend. Radio crypto rejects a build
+without it. The native_sim board backend uses host `getrandom()`, compiled
+with host headers. The generic backend uses Zephyr's `sys_csrand_get()` when a
+secure source is available, otherwise returns `-ENOTSUP`. Test CSPRNGs and the
+native simulator's repeatable entropy driver do not establish that capability.
+A failed call may have filled only part of the destination; discard it.
+
+## Sensor scheduling
+
+Sensor modules select `CONFIG_KFSW_SENSOR_WORKQUEUE` by default and submit
+their work to `kfsw_sensor_workqueue_get()`. The queue starts once at
+`POST_KERNEL`, before application module initialization. It allocates one
+static stack only when selected; its defaults are 1536 bytes and priority 5,
+controlled by `KFSW_SENSOR_WORKQUEUE_STACK_SIZE` and
+`KFSW_SENSOR_WORKQUEUE_PRIORITY`.
+
+A blocked sensor delays other consumers on this queue, while the system queue
+remains available to health and watchdog work. Keep hardware I/O outside cache
+locks so readers can report invalid or stale data. A module may offer a
+module-specific private queue option, default off, when measured latency
+requires isolation. Consumers must never stop or drain the shared queue.
 
 ## Reset cause
 
@@ -48,31 +88,27 @@ A ground node reaching three boards over two links, each reporting its ID:
 
 ## Boot store
 
-`CONFIG_KFSW_BOOT_STORE` keeps one small record in its own two-page flash
-partition, chosen by `kfsw,boot-budget-partition`, as an NVS store rather than a
-file. It is opened, read and written at `POST_KERNEL` level, before `main()`
-mounts a filesystem, so a node whose filesystem is unusable still has it.
+`CONFIG_KFSW_BOOT_STORE` keeps the boot budget and Golden installation guard in
+one two-page NVS partition, chosen by `kfsw,boot-budget-partition`. It opens at
+`POST_KERNEL`, before filesystem mounting, so filesystem failure cannot remove
+the installation history.
 
-```text
-  kfsw_boot_store_open()    mount, or erase and mount again
-  kfsw_boot_store_read()    both budget bytes, atomically
-  kfsw_boot_store_write()   both budget bytes, atomically
-```
+Budget ID 1 retains its eight-byte format: magic, version, remaining attempts,
+maximum and CRC32. A malformed budget record returns `-EBADMSG`; the budget
+service can restart that count from its compiled maximum independently of the
+guard.
 
-The record is eight bytes: a magic, a version, the two values and a CRC32 the
-reader checks. A record that fails the check returns `-EBADMSG` and the caller
-decides; the boot budget service restarts from the compiled maximum rather than
-switching recovery off for the rest of the mission.
+Guard ID 2 is eight bytes: `'G'`, version `1`, pending `0` or `1`, reserved `0`,
+and little-endian CRC32 of the first four bytes. An absent guard returns
+`-ENOENT`, permitting fresh and legacy stores. Invalid length, fields or CRC
+return `-EBADMSG`. The platform API reads and writes this record atomically.
 
-NVS refuses a store whose sectors are both closed, or whose write area is
-damaged, and refuses it for good. Those two cases (`-EDEADLK`, `-ESPIPE`) are
-treated as a damaged store: the partition is erased and mounted again, because
-an empty store reads as a full budget and that is the safe way out. The
-partition must be two erase pages, since NVS needs a spare sector to compact
-into.
-
-Opening is idempotent. Once a store is open it stays open, so the erase path is
-reachable only on the first open of a boot.
+Mount failures, including `-EDEADLK` and `-ESPIPE`, are returned without
+formatting. Both budget and guard remain unavailable until authorized repair.
+Automatic erasure could lose a pending installation across a power cut, so
+`CONFIG_NVS_INIT_BAD_MEMORY_REGION` is rejected at build time. The partition
+must contain two erase pages for NVS compaction. Opening an open store is
+idempotent; no separate guard mount is needed.
 
 ## Last words
 

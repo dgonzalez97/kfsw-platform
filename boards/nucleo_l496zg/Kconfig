@@ -1,0 +1,17 @@
+if BOARD_NUCLEO_L496ZG
+
+config KFSW_LASTWORDS_SUPPLY_WATCH
+	default y
+
+config KFSW_LASTWORDS_NUCLEO_L496ZG
+	def_bool KFSW_LASTWORDS && KFSW_LASTWORDS_SUPPLY_WATCH
+
+config KFSW_LASTWORDS_PVD_LEVEL
+	hex "Detector threshold"
+	default 0x60
+	depends on KFSW_LASTWORDS_NUCLEO_L496ZG
+	help
+	  Raw LL_PWR_PVDLEVEL_n value. Level 3 is about 2.5 V, above the
+	  brown-out reset level.
+
+endif # BOARD_NUCLEO_L496ZG

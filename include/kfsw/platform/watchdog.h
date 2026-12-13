@@ -106,6 +106,10 @@ int kfsw_platform_watchdog_feed(void);
  * The watchdog stays armed. The caller must feed it at least every
  * @ref kfsw_platform_watchdog_feed_interval_ms or the part resets.
  *
+ * Does not wait: ownership is revoked under the lock the keep-alive feeds
+ * under, so once this returns the keep-alive never feeds again, even if its
+ * handler was already running. Its pending work is cancelled without waiting.
+ *
  * @retval 0 The keep-alive stopped.
  * @retval -EWOULDBLOCK Called outside a preemptible thread or from the system
  *                     workqueue.

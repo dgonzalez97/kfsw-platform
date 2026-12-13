@@ -1,0 +1,8 @@
+config KFSW_PLATFORM_NATIVE_RANDOM
+	bool "Host secure random source"
+	depends on BOARD_NATIVE_SIM && KFSW_PLATFORM_RANDOM
+	default y
+	help
+	  Use the host getrandom() API rather than native_sim's repeatable
+	  entropy driver. With this disabled the generic backend rejects the
+	  simulator's test entropy source.

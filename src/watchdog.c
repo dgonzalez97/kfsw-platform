@@ -29,8 +29,6 @@ static uint64_t watchdog_last_feed_ms;
 #if KFSW_WATCHDOG_PRESENT
 static const struct device *const watchdog_device = DEVICE_DT_GET(KFSW_WATCHDOG_NODE);
 static int watchdog_channel = -1;
-K_MUTEX_DEFINE(watchdog_handover_lock);
-static struct k_work_sync watchdog_release_sync;
 
 static void watchdog_keepalive_handler(struct k_work *work);
 K_WORK_DELAYABLE_DEFINE(watchdog_keepalive, watchdog_keepalive_handler);
@@ -204,19 +202,19 @@ int kfsw_platform_watchdog_release(void)
 	if (!k_is_preempt_thread() || (k_current_get() == k_work_queue_thread_get(&k_sys_work_q))) {
 		return -EWOULDBLOCK;
 	}
-	k_mutex_lock(&watchdog_handover_lock, K_FOREVER);
 	key = k_spin_lock(&watchdog_lock);
 	if (watchdog_state.state != KFSW_PLATFORM_WATCHDOG_RUNNING) {
 		k_spin_unlock(&watchdog_lock, key);
-		k_mutex_unlock(&watchdog_handover_lock);
 		return -EINVAL;
 	}
+	/* Revoked under the lock the handler feeds under, so no keep-alive feed
+	 * can happen after this returns, even from a handler already running:
+	 * it checks ownership inside the same lock. Nothing here waits, so the
+	 * handover is bounded by the spinlock alone. */
 	watchdog_state.keepalive_owned = false;
 	k_spin_unlock(&watchdog_lock, key);
 
-	/* Wait for a handler that was already running before the handover. */
-	(void)k_work_cancel_delayable_sync(&watchdog_keepalive, &watchdog_release_sync);
-	k_mutex_unlock(&watchdog_handover_lock);
+	(void)k_work_cancel_delayable(&watchdog_keepalive);
 	return 0;
 #else
 	return -ENODEV;

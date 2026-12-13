@@ -1,12 +1,53 @@
 menu "K-FSW platform"
 
+DT_CHOSEN_KFSW_GOLDEN := kfsw,golden-partition
+DT_CHOSEN_KFSW_BUDGET := kfsw,boot-budget-partition
+
+config KFSW_MCUBOOT_HOOK
+	bool "Count attempts and start Golden inside MCUboot"
+	depends on MCUBOOT && (BOOT_SWAP_USING_OFFSET || (BOOT_FIRMWARE_LOADER && BOOT_FIRMWARE_LOADER_BOOT_MODE))
+	depends on $(dt_chosen_enabled,$(DT_CHOSEN_KFSW_GOLDEN))
+	depends on $(dt_chosen_enabled,$(DT_CHOSEN_KFSW_BUDGET)) || KFSW_STORAGE_ZMS
+	depends on FLASH_MAP && FLASH_PAGE_LAYOUT
+	default y
+	select BOOT_GO_HOOKS
+	select BOOT_VALIDATE_SLOT0
+	select KFSW_BOOT_STORE
+	help
+	  Let MCUboot validate and select images before spending an A attempt.
+	  Swap mode completes swaps/reverts and validates Golden in place.
+	  Firmware-loader mode requests retained boot mode and reboots at zero.
+	  Commanded resets also spend an attempt.
+
+config KFSW_BOOT_ATTEMPTS_MAX
+	int "Compiled boot attempt limit (3, 5 or 10)"
+	default 3
+	range 3 10
+	help
+	  Default for boot_attempts_max in both MCUboot and the application.
+	  Only 3, 5 and 10 are supported. Ground writes, activation and a stable
+	  flight run may refill it; Golden stays latched until ground or activation.
+
 config KFSW_BOOT_STORE
 	bool "Early boot flash record"
 	depends on FLASH_MAP && FLASH_PAGE_LAYOUT
-	select NVS
+	select NVS if !KFSW_STORAGE_ZMS
 	help
-	  Two erase pages selected by kfsw,boot-budget-partition. Stores the
-	  boot budget before filesystems and application services start.
+	  Two NVS erase pages selected by kfsw,boot-budget-partition, or the
+	  shared platform ZMS owner when enabled. Stores the
+	  boot budget and Golden entry evidence before application startup.
+	  Mount failures remain unavailable until authorized repair; never format.
+
+config KFSW_BOOT_STORE_HISTORY_MAX
+	int "Older budget records tried when the newest is damaged"
+	depends on KFSW_BOOT_STORE
+	default 8
+	range 0 64
+	help
+	  A damaged budget record continues from the newest good one still in
+	  store history; only when none is left does the budget restart from the
+	  compiled maximum. Garbage collection bounds how much history the
+	  two pages actually keep.
 
 config KFSW_SEMIHOST
 	bool "Guarded debugger semihost sink"
@@ -30,12 +71,23 @@ config KFSW_STORAGE
 	  partition selected by the kfsw,storage-partition devicetree chosen
 	  property. File operations continue to use Zephyr's filesystem API.
 
+DT_CHOSEN_KFSW_STORAGE := kfsw,storage-partition
+
+config KFSW_STORAGE_ZMS
+	bool "Shared persistent ZMS records"
+	depends on FLASH_MAP && FLASH_PAGE_LAYOUT && ZMS && !ZMS_ID_64BIT
+	depends on $(dt_chosen_enabled,$(DT_CHOSEN_KFSW_STORAGE))
+	select ZMS_DATA_CRC
+	help
+	  One mount owner for boot records and logical disk sectors in
+	  kfsw,storage-partition. Unknown nonblank media is refused.
+
 config KFSW_STORAGE_ZMS_DISK
 	bool "ZMS block translation for persistent storage"
 	default n
 	depends on KFSW_STORAGE && DISK_ACCESS && FS_LITTLEFS_BLK_DEV
 	depends on ZMS && !ZMS_ID_64BIT
-	select ZMS_DATA_CRC
+	select KFSW_STORAGE_ZMS
 	help
 	  Opt-in 4096-byte logical sectors over exactly two physical erase
 	  sectors in kfsw,storage-partition. Unknown nonblank media is refused.
@@ -43,7 +95,7 @@ config KFSW_STORAGE_ZMS_DISK
 
 config KFSW_STORAGE_ZMS_SECTOR_COUNT
 	int "Number of logical 4096-byte sectors"
-	depends on KFSW_STORAGE_ZMS_DISK
+	depends on KFSW_STORAGE_ZMS
 	default 48
 	range 8 48
 	help
@@ -111,17 +163,50 @@ if KFSW_LASTWORDS
 
 config KFSW_LASTWORDS_SUPPLY_WATCH
 	bool "Watch the supply and leave a note when it dips"
-	default y if SOC_SERIES_STM32L4X
 	help
 	  Arm the supply voltage detector so a note is written when the supply
 	  drops. Whether the note survives depends on how far the voltage falls.
 
-config KFSW_LASTWORDS_PVD_LEVEL
-	hex "Detector threshold"
-	default 0x60
-	depends on KFSW_LASTWORDS_SUPPLY_WATCH && SOC_SERIES_STM32L4X
-	help
-	  Raw LL_PWR_PVDLEVEL_n value. Level 3 is about 2.5 V, above the
-	  brown-out reset level.
-
 endif # KFSW_LASTWORDS
+
+config KFSW_PLATFORM_RANDOM
+	bool
+	help
+	  Compile the platform secure random API for consumers that need it.
+	  Unsupported compositions return -ENOTSUP.
+
+config KFSW_PLATFORM_SECURE_RANDOM
+	bool
+	default y if KFSW_PLATFORM_NATIVE_RANDOM
+	default y if KFSW_PLATFORM_RANDOM && CSPRNG_ENABLED && !TEST_CSPRNG_GENERATOR && !FAKE_ENTROPY_NATIVE_SIM
+	help
+	  The selected platform random backend has a secure entropy source.
+
+config KFSW_SENSOR_WORKQUEUE
+	bool
+	help
+	  One static workqueue shared by sensor modules. Consumers select this
+	  instead of placing blocking sensor reads on the system workqueue.
+
+if KFSW_SENSOR_WORKQUEUE
+
+config KFSW_SENSOR_WORKQUEUE_STACK_SIZE
+	int "Shared sensor workqueue stack size"
+	default 1536
+	range 1024 8192
+	help
+	  Bytes available to the deepest sensor driver call on the shared queue.
+	  Measure stack margin before adding another backend.
+
+config KFSW_SENSOR_WORKQUEUE_PRIORITY
+	int "Shared sensor workqueue priority"
+	default 5
+	range 2 15
+	help
+	  Lower scheduling priority than the CSP router and health work. All
+	  consumers run serially, so a blocked driver delays other sensors.
+
+endif # KFSW_SENSOR_WORKQUEUE
+
+rsource "boards/nucleo_l496zg/Kconfig"
+rsource "boards/native_sim/Kconfig"
