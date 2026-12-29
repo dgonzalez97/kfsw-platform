@@ -1,7 +1,9 @@
 #include <errno.h>
 #include <string.h>
 
+#include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
+#include <zephyr/linker/devicetree_regions.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/barrier.h>
 #include <zephyr/sys/crc.h>
@@ -22,8 +24,19 @@ struct lastwords_record {
 	uint32_t crc;
 };
 
+#define KFSW_LASTWORDS_NODE DT_CHOSEN(kfsw_lastwords_ram)
+
 /* Not in .bss, so start-up doesn't clear it. */
+#if DT_NODE_EXISTS(KFSW_LASTWORDS_NODE)
+/* Flight and Golden are linked apart, so .noinit lands elsewhere in each. The
+   reserved region gives the note one address that both images read. */
+BUILD_ASSERT(DT_REG_SIZE(KFSW_LASTWORDS_NODE) >= sizeof(struct lastwords_record),
+	     "the reserved region must hold the note");
+static struct lastwords_record
+	record Z_GENERIC_SECTION(LINKER_DT_NODE_REGION_NAME(KFSW_LASTWORDS_NODE));
+#else
 static __noinit struct lastwords_record record;
+#endif
 /* Never wait here: a fault may interrupt the current owner. */
 static atomic_t record_busy;
 
