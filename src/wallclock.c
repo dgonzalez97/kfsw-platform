@@ -1,3 +1,8 @@
+#if defined(CONFIG_NATIVE_LIBC) && !defined(_POSIX_C_SOURCE)
+/* Request gmtime_r from the host libc in strict C mode. */
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -22,10 +27,31 @@ bool kfsw_wallclock_is_present(void)
 	return device_is_ready(rtc_device);
 }
 
+/* timeutil_timegm64 would silently turn an invalid date into another day. */
+static bool valid_calendar(const struct rtc_time *value)
+{
+	static const uint8_t month_days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+	uint32_t year;
+	int last_day;
+
+	if ((value->tm_year < 1970 - TIME_UTILS_BASE_YEAR) || !IN_RANGE(value->tm_mon, 0, 11) ||
+	    !IN_RANGE(value->tm_hour, 0, 23) || !IN_RANGE(value->tm_min, 0, 59) ||
+	    !IN_RANGE(value->tm_sec, 0, 59)) {
+		return false;
+	}
+
+	year = (uint32_t)value->tm_year + TIME_UTILS_BASE_YEAR;
+	last_day = month_days[value->tm_mon];
+	if ((value->tm_mon == 1) && (year % 4U == 0U) &&
+	    ((year % 100U != 0U) || (year % 400U == 0U))) {
+		last_day++;
+	}
+	return IN_RANGE(value->tm_mday, 1, last_day);
+}
+
 int kfsw_wallclock_get(int64_t *seconds)
 {
 	struct rtc_time value;
-	int64_t unix_seconds;
 	int result;
 
 	if (seconds == NULL) {
@@ -41,12 +67,10 @@ int kfsw_wallclock_get(int64_t *seconds)
 		return result;
 	}
 
-	/* struct rtc_time is layout-compatible with struct tm. */
-	unix_seconds = timeutil_timegm64((const struct tm *)&value);
-	if (unix_seconds < 0) {
+	if (!valid_calendar(&value)) {
 		return -ERANGE;
 	}
-	*seconds = unix_seconds;
+	*seconds = timeutil_timegm64(rtc_time_to_tm(&value));
 	return 0;
 }
 
@@ -63,9 +87,16 @@ int kfsw_wallclock_set(int64_t seconds)
 		return -ENOTSUP;
 	}
 
+	if (seconds > SYS_TIME_T_MAX) {
+		return -ERANGE;
+	}
 	as_time = (time_t)seconds;
 	if (gmtime_r(&as_time, &broken_down) == NULL) {
 		return -EINVAL;
+	}
+	/* Some libc implementations narrow the year without reporting overflow. */
+	if (timeutil_timegm64(&broken_down) != seconds) {
+		return -ERANGE;
 	}
 
 	value.tm_sec = broken_down.tm_sec;

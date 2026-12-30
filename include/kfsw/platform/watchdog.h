@@ -19,6 +19,9 @@ extern "C" {
  * @{
  */
 
+/** Number of feed opportunities in one configured timeout. */
+#define KFSW_WATCHDOG_FEED_DIVISOR 3U
+
 /** Watchdog lifecycle state. */
 enum kfsw_platform_watchdog_state {
 	/** No device bound, or initialization has not run. */

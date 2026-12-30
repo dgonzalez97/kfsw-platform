@@ -2,6 +2,8 @@
 #include <kfsw/platform/sensor_workqueue.h>
 
 static struct k_work_q sensor_queue;
+BUILD_ASSERT(CONFIG_KFSW_SENSOR_WORKQUEUE_PRIORITY <= K_LOWEST_APPLICATION_THREAD_PRIO,
+	     "KFSW_SENSOR_WORKQUEUE_PRIORITY must be an application priority");
 static K_THREAD_STACK_DEFINE(sensor_stack, CONFIG_KFSW_SENSOR_WORKQUEUE_STACK_SIZE);
 
 static int sensor_workqueue_init(void)
