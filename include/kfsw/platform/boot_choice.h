@@ -4,6 +4,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/**
+ * @defgroup kfsw_platform_boot_choice Boot image choice
+ * @ingroup kfsw_platform
+ * @{
+ */
+
 /** Image chosen after MCUboot has finished swaps and reverts. */
 enum kfsw_boot_image {
 	KFSW_BOOT_PRIMARY = 0,
@@ -33,5 +39,7 @@ enum kfsw_boot_image kfsw_boot_without_golden(bool primary_valid);
 /** Update evidence; count PRIMARY to GOLDEN transitions, saturating at UINT16_MAX. */
 void kfsw_boot_entry_update(struct kfsw_boot_entry *entry, enum kfsw_boot_image image,
 			    enum kfsw_boot_reason reason);
+
+/** @} */
 
 #endif

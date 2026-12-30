@@ -251,9 +251,9 @@ int kfsw_platform_watchdog_get_info(struct kfsw_platform_watchdog_info *info)
 		return -EINVAL;
 	}
 
-	now = kfsw_time_monotonic_ms();
-
 	key = k_spin_lock(&watchdog_lock);
+	/* Under the lock, or a feed in between would be later than now. */
+	now = kfsw_time_monotonic_ms();
 	*info = watchdog_state;
 	if (watchdog_state.feeds == 0U) {
 		info->since_feed_ms = 0U;

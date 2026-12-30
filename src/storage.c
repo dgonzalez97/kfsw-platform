@@ -48,6 +48,51 @@ static bool kfsw_storage_initialized;
 static bool kfsw_storage_ready;
 static const char *kfsw_storage_backend = "unavailable";
 
+#if !CONFIG_KFSW_STORAGE_ZMS_DISK
+static int (*driver_program)(const struct lfs_config *config, lfs_block_t block, lfs_off_t offset,
+			     const void *buffer, lfs_size_t size);
+static int (*driver_erase)(const struct lfs_config *config, lfs_block_t block);
+
+/*
+ * LittleFS moves data off a block that reports itself corrupt. It does not
+ * recover from any other error: the next write then stops on an assertion, so
+ * one bad flash cell would restart the node at every boot.
+ */
+static int bad_block(int result)
+{
+	return (result == LFS_ERR_IO) ? LFS_ERR_CORRUPT : result;
+}
+
+static int program_block(const struct lfs_config *config, lfs_block_t block, lfs_off_t offset,
+			 const void *buffer, lfs_size_t size)
+{
+	return bad_block(driver_program(config, block, offset, buffer, size));
+}
+
+static int erase_block(const struct lfs_config *config, lfs_block_t block)
+{
+	return bad_block(driver_erase(config, block));
+}
+#endif
+
+static int storage_mount_filesystem(void)
+{
+	int result = fs_mount(&kfsw_storage_mount_point);
+
+#if !CONFIG_KFSW_STORAGE_ZMS_DISK
+	if (result == 0) {
+		struct lfs_config *config = &kfsw_storage_littlefs.cfg;
+
+		/* Every mount puts the driver's own functions back. */
+		driver_program = config->prog;
+		driver_erase = config->erase;
+		config->prog = program_block;
+		config->erase = erase_block;
+	}
+#endif
+	return result;
+}
+
 static int storage_init_locked(void)
 {
 	const struct flash_area *area;
@@ -145,7 +190,7 @@ int kfsw_storage_mount(void)
 	}
 
 	kfsw_storage_mount_point.flags = STORAGE_FLAGS;
-	result = fs_mount(&kfsw_storage_mount_point);
+	result = storage_mount_filesystem();
 	if (result == 0) {
 		kfsw_storage_ready = true;
 		goto out;
@@ -164,7 +209,7 @@ int kfsw_storage_mount(void)
 	}
 
 	kfsw_storage_mount_point.flags = STORAGE_FLAGS & ~FS_MOUNT_FLAG_NO_FORMAT;
-	result = fs_mount(&kfsw_storage_mount_point);
+	result = storage_mount_filesystem();
 	kfsw_storage_mount_point.flags = STORAGE_FLAGS;
 	if (result == 0) {
 		kfsw_storage_ready = true;
