@@ -12,6 +12,7 @@ no platform setup is needed.
 | Watchdog | Arm, feed and stop feeding |
 | Last words | A reset note in retained RAM |
 | Boot store | A flash record read before the filesystem mounts |
+| MCUboot hook | Spends boot attempts and selects the application or Golden |
 | Wall clock | Time from the selected RTC |
 | Secure random | Host or Zephyr secure entropy, with unsupported fallback |
 | Sensor workqueue | One static queue shared by default sensor consumers |
@@ -88,27 +89,28 @@ A ground node reaching three boards over two links, each reporting its ID:
 
 ## Boot store
 
-`CONFIG_KFSW_BOOT_STORE` keeps the boot budget and Golden installation guard in
-one two-page NVS partition, chosen by `kfsw,boot-budget-partition`. It opens at
-`POST_KERNEL`, before filesystem mounting, so filesystem failure cannot remove
-the installation history.
+`CONFIG_KFSW_BOOT_STORE` keeps the boot budget and the Golden entry evidence in
+one two-page NVS partition, chosen by `kfsw,boot-budget-partition`. With
+`CONFIG_KFSW_STORAGE_ZMS` both records live in the shared ZMS store instead,
+under IDs `0x10000` and `0x10002`. MCUboot and the application use the same
+records, and neither needs a mounted filesystem.
 
 Budget ID 1 retains its eight-byte format: magic, version, remaining attempts,
-maximum and CRC32. A malformed budget record returns `-EBADMSG`; the budget
-service can restart that count from its compiled maximum independently of the
-guard.
+maximum and CRC32. A read returns the newest valid record, looking back at most
+`CONFIG_KFSW_BOOT_STORE_HISTORY_MAX` entries. It returns `-EBADMSG` when every
+kept record is damaged; the budget service then restarts the count from its
+compiled maximum.
 
-Guard ID 2 is eight bytes: `'G'`, version `1`, pending `0` or `1`, reserved `0`,
-and little-endian CRC32 of the first four bytes. An absent guard returns
-`-ENOENT`, permitting fresh and legacy stores. Invalid length, fields or CRC
-return `-EBADMSG`. The platform API reads and writes this record atomically.
+Entry ID 3 is ten bytes: `'G'`, version `2`, last image, reason, a
+little-endian count of entries to Golden and the CRC32 of the first six bytes.
+ID 2 held the guard of the earlier copy-based recovery and stays reserved.
 
 Mount failures, including `-EDEADLK` and `-ESPIPE`, are returned without
-formatting. Both budget and guard remain unavailable until authorized repair.
-Automatic erasure could lose a pending installation across a power cut, so
+formatting. Both records remain unavailable until authorized repair.
+Automatic erasure would lose the boot history, so
 `CONFIG_NVS_INIT_BAD_MEMORY_REGION` is rejected at build time. The partition
 must contain two erase pages for NVS compaction. Opening an open store is
-idempotent; no separate guard mount is needed.
+idempotent.
 
 ## Last words
 
