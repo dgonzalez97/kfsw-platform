@@ -27,7 +27,16 @@
 BUILD_ASSERT(!IS_ENABLED(CONFIG_NVS_INIT_BAD_MEMORY_REGION),
 	     "Early boot history must not be formatted on mount failure");
 
+#define PAGE_SHIFT 16U /* NVS addresses: page above, offset below */
+#define NVS_ENTRY_SIZE 8U
+#define NVS_MARKER_ID 0xffffU
+#define WRITE_ATTEMPTS 4U
+/* More than one attempt at both records and the marker takes. */
+#define COLLECTION_ROOM 384U
+
 static struct nvs_fs store;
+
+static int mount_store(void);
 
 int kfsw_boot_store_open(void)
 {
@@ -51,7 +60,7 @@ int kfsw_boot_store_open(void)
 		store.offset = area->fa_off;
 		store.sector_size = (uint16_t)page.size;
 		store.sector_count = 2U;
-		result = nvs_mount(&store);
+		result = mount_store();
 	}
 	flash_area_close(area);
 	return result;
@@ -83,14 +92,127 @@ static ssize_t read_record(uint32_t id, uint8_t *record, size_t size, uint16_t a
 #endif
 }
 
+#if !CONFIG_KFSW_STORAGE_ZMS
+static off_t entry_offset(uint32_t page, uint32_t from_end)
+{
+	const size_t size =
+		ROUND_UP(NVS_ENTRY_SIZE, flash_get_write_block_size(store.flash_device));
+
+	return store.offset + (off_t)((page + 1U) * store.sector_size - from_end * size);
+}
+
+static bool entry_erased(uint32_t page, uint32_t from_end)
+{
+	uint64_t entry;
+
+	return flash_read(store.flash_device, entry_offset(page, from_end), &entry,
+			  sizeof(entry)) != 0 ||
+	       entry == UINT64_MAX;
+}
+
+/* STM32L4 flash takes zero over a cell that a reset left half written. */
+static int zero_entry(uint32_t page, uint32_t from_end)
+{
+	static const uint64_t zero[4]; /* the largest write block NVS takes */
+
+	return flash_write(
+		store.flash_device, entry_offset(page, from_end), zero,
+		ROUND_UP(NVS_ENTRY_SIZE, flash_get_write_block_size(store.flash_device)));
+}
+
+/*
+ * A mount restarts an interrupted collection from the same first cell, so a bad
+ * cell there stops it every time. The old page is closed and complete, and NVS
+ * stands after the bad cell in the new one: write the records there. Only the
+ * marker lets the next mount erase the old page. A cut before it loses nothing.
+ */
+static int finish_collection(void)
+{
+	const uint32_t page = store.ate_wra >> PAGE_SHIFT;
+	const uint8_t marker = 0U;
+	struct kfsw_boot_entry entry;
+	uint8_t left;
+	uint8_t maximum;
+	int result = -EIO;
+
+	if (entry_erased(page ^ 1U, 1U) || !entry_erased(page, 1U)) {
+		return -EIO;
+	}
+	const int budget_read = kfsw_boot_store_read(&left, &maximum);
+	const int entry_read = kfsw_boot_store_read_entry(&entry);
+
+	if ((budget_read != 0 && budget_read != -ENOENT && budget_read != -EBADMSG) ||
+	    (entry_read != 0 && entry_read != -ENOENT && entry_read != -EBADMSG)) {
+		return -EIO;
+	}
+	for (unsigned int attempt = 0U; attempt < WRITE_ATTEMPTS && result != 0; attempt++) {
+		if (store.ate_wra < store.data_wra + COLLECTION_ROOM) {
+			return -EIO;
+		}
+		/* NVS skips a value equal to the old page's, unless deleted first. */
+		if (nvs_delete(&store, STORE_ID) != 0 || nvs_delete(&store, ENTRY_ID) != 0 ||
+		    (budget_read == 0 && kfsw_boot_store_write(left, maximum) != 0) ||
+		    (entry_read == 0 && kfsw_boot_store_write_entry(&entry) != 0)) {
+			continue;
+		}
+		/* A mount takes page 1 for unused when its first entry is erased. */
+		if (page == 1U && entry_erased(page, 2U) && zero_entry(page, 2U) != 0) {
+			return -EIO;
+		}
+		/* An empty entry with this ID is the marker NVS looks for. */
+		if (nvs_write(&store, NVS_MARKER_ID, &marker, sizeof(marker)) >= 0) {
+			result = nvs_delete(&store, NVS_MARKER_ID);
+		}
+	}
+	return result;
+}
+
+static int mount_store(void)
+{
+	int result = nvs_mount(&store);
+
+	if (result != 0) {
+		store.ready = true;
+		if (finish_collection() == 0) {
+			result = nvs_mount(&store);
+		}
+		store.ready = result == 0;
+	}
+	return result;
+}
+#endif
+
 static int write_record(uint32_t id, const uint8_t *record, size_t size)
 {
 #if CONFIG_KFSW_STORAGE_ZMS
 	return kfsw_storage_zms_write(id, record, size);
 #else
-	ssize_t result = nvs_write(&store, (uint16_t)id, record, size);
+	int result = 0;
 
-	return result == 0 || result == size ? 0 : (result < 0 ? (int)result : -EIO);
+	for (unsigned int attempt = 0U; attempt < WRITE_ATTEMPTS; attempt++) {
+		const uint32_t page = store.ate_wra >> PAGE_SHIFT;
+		const ssize_t written = nvs_write(&store, (uint16_t)id, record, size);
+
+		if (written >= 0) {
+			return written == 0 || written == size ? 0 : -EIO;
+		}
+		result = (int)written;
+		if (!store.ready) {
+			/* The cell that closes a full page refused. Zero closes it too. */
+			(void)zero_entry(page, 1U);
+		} else if (page == (store.ate_wra >> PAGE_SHIFT)) {
+			/* NVS is past the refused cell and tries the next one. */
+			continue;
+		}
+		/* The new page is incomplete: nothing may be added to it or erased. */
+		store.ready = false;
+		const int mounted = mount_store();
+
+		if (mounted != 0) {
+			return mounted;
+		}
+	}
+	return result;
 #endif
 }
 
