@@ -82,7 +82,8 @@ static int read_unlocked(uint8_t *left, uint8_t *maximum);
 static int write_unlocked(uint8_t left, uint8_t maximum);
 static int read_entry_unlocked(struct kfsw_boot_entry *entry);
 static int write_entry_unlocked(const struct kfsw_boot_entry *entry);
-static int read_routes_unlocked(struct kfsw_boot_routes *routes, uint8_t *routes_record);
+static int read_routes_unlocked(struct kfsw_boot_routes *routes, uint8_t *routes_record,
+				bool collecting);
 static int write_routes_unlocked(const struct kfsw_boot_routes *routes, uint8_t *routes_record);
 
 static bool store_ready(void)
@@ -156,7 +157,7 @@ static int finish_collection(void)
 	}
 	const int budget_read = read_unlocked(&left, &maximum);
 	const int entry_read = read_entry_unlocked(&entry);
-	const int routes_read = read_routes_unlocked(&routes, record);
+	const int routes_read = read_routes_unlocked(&routes, record, true);
 
 	if ((budget_read != 0 && budget_read != -ENOENT && budget_read != -EBADMSG) ||
 	    (entry_read != 0 && entry_read != -ENOENT && entry_read != -EBADMSG) ||
@@ -173,6 +174,12 @@ static int finish_collection(void)
 		    (budget_read == 0 && write_unlocked(left, maximum) != 0) ||
 		    (entry_read == 0 && write_entry_unlocked(&entry) != 0) ||
 		    (routes_read == 0 && write_routes_unlocked(&routes, record) != 0)) {
+			continue;
+		}
+		/* Preserve evidence of corrupt history. A missing record would
+		 * make the next boot trust an unconfirmed table as a first upgrade. */
+		if (routes_read == -EBADMSG &&
+		    nvs_write(&store, ROUTES_ID, &marker, sizeof(marker)) < 0) {
 			continue;
 		}
 		/* A mount takes page 1 for unused when its first entry is erased. */
@@ -345,14 +352,19 @@ static bool routes_record_valid(const uint8_t *routes_record, ssize_t length)
 	       memchr(tried, '\0', KFSW_BOOT_STORE_ROUTES_SIZE) != NULL;
 }
 
-static int read_routes_unlocked(struct kfsw_boot_routes *routes, uint8_t *routes_record)
+static int read_routes_unlocked(struct kfsw_boot_routes *routes, uint8_t *routes_record,
+				bool collecting)
 {
 	ssize_t result;
 
 	if (!store_ready()) {
 		return -ENODEV;
 	}
-	for (uint16_t age = 0U; age <= CONFIG_KFSW_BOOT_STORE_HISTORY_MAX; age++) {
+	/* Only an interrupted collection still has an authoritative source
+	 * page. In a mounted store an older record may omit a spent trial. */
+	const uint16_t limit = collecting ? CONFIG_KFSW_BOOT_STORE_HISTORY_MAX : 0U;
+
+	for (uint16_t age = 0U; age <= limit; age++) {
 		result = read_record(ROUTES_ID, routes_record, ROUTES_RECORD_SIZE, age);
 		if (result == -ENOENT) {
 			return age == 0U ? -ENOENT : -EBADMSG;
@@ -433,7 +445,7 @@ int kfsw_boot_store_write_entry(const struct kfsw_boot_entry *entry)
 
 int kfsw_boot_store_read_routes(struct kfsw_boot_routes *routes)
 {
-	LOCKED(read_routes_unlocked(routes, routes_buffer));
+	LOCKED(read_routes_unlocked(routes, routes_buffer, false));
 }
 
 int kfsw_boot_store_write_routes(const struct kfsw_boot_routes *routes)

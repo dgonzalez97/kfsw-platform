@@ -83,13 +83,13 @@ struct kfsw_boot_routes {
 };
 
 /**
- * @brief Read the route tables; the newest valid record wins.
+ * @brief Read only the latest route record. An older copy can omit a spent trial.
  *
  * @param[out] routes Receives both tables; unchanged on failure.
  *
  * @retval 0 Read.
  * @retval -ENOENT Nothing was ever written.
- * @retval -EBADMSG Every kept record is damaged.
+ * @retval -EBADMSG The latest route record is damaged.
  * @return Another negative errno from the driver.
  */
 int kfsw_boot_store_read_routes(struct kfsw_boot_routes *routes);
