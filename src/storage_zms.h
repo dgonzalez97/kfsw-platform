@@ -9,6 +9,7 @@
 #define KFSW_STORAGE_ZMS_SECTOR_SIZE 4096U
 #define KFSW_STORAGE_ZMS_BUDGET_ID 0x10000U
 #define KFSW_STORAGE_ZMS_ENTRY_ID 0x10002U
+#define KFSW_STORAGE_ZMS_ROUTES_ID 0x10003U
 
 int kfsw_storage_zms_open(void);
 bool kfsw_storage_zms_ready(void);
