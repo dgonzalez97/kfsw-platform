@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include <zephyr/drivers/flash.h>
+#include <zephyr/kernel.h>
 #if CONFIG_KFSW_STORAGE_ZMS
 #include "storage_zms.h"
 #else
