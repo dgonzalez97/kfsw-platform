@@ -35,6 +35,8 @@ enum kfsw_lastwords_reason {
 	KFSW_LASTWORDS_STARVED = 4,
 	/** Restart without a more specific reason. */
 	KFSW_LASTWORDS_UNKNOWN = 5,
+	/** The ground watchdog ran out. The detail is its timeout in seconds. */
+	KFSW_LASTWORDS_GNDWDT = 6,
 };
 
 /** Retained reset note. */

@@ -87,7 +87,7 @@ bool kfsw_lastwords_take(struct kfsw_lastwords *value)
 	valid = (record.magic == KFSW_LASTWORDS_MAGIC) &&
 		(record.version == KFSW_LASTWORDS_VERSION) && (record.crc == record_crc(&record)) &&
 		(record.reason > (uint8_t)KFSW_LASTWORDS_NONE) &&
-		(record.reason <= (uint8_t)KFSW_LASTWORDS_UNKNOWN);
+		(record.reason <= (uint8_t)KFSW_LASTWORDS_GNDWDT);
 
 	if (valid) {
 		value->reason = (enum kfsw_lastwords_reason)record.reason;
@@ -130,6 +130,8 @@ const char *kfsw_lastwords_reason_name(enum kfsw_lastwords_reason reason)
 		return "fatal";
 	case KFSW_LASTWORDS_STARVED:
 		return "starved";
+	case KFSW_LASTWORDS_GNDWDT:
+		return "gndwdt";
 	case KFSW_LASTWORDS_UNKNOWN:
 		return "unknown";
 	case KFSW_LASTWORDS_NONE:
