@@ -28,7 +28,6 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_NVS_INIT_BAD_MEMORY_REGION),
 	     "Early boot history must not be formatted on mount failure");
 
 static struct nvs_fs store;
-static bool ready;
 
 int kfsw_boot_store_open(void)
 {
@@ -36,7 +35,7 @@ int kfsw_boot_store_open(void)
 	struct flash_pages_info page;
 	int result;
 
-	if (ready) {
+	if (store.ready) {
 		return 0;
 	}
 	result = flash_area_open(DT_FIXED_PARTITION_ID(STORE_NODE), &area);
@@ -55,7 +54,6 @@ int kfsw_boot_store_open(void)
 		result = nvs_mount(&store);
 	}
 	flash_area_close(area);
-	ready = result == 0;
 	return result;
 }
 
@@ -71,7 +69,8 @@ static bool store_ready(void)
 #if CONFIG_KFSW_STORAGE_ZMS
 	return kfsw_storage_zms_ready();
 #else
-	return ready;
+	/* A refused close invalidates the mounted cursors. */
+	return store.ready;
 #endif
 }
 

@@ -18,7 +18,6 @@
 #define KFSW_WATCHDOG_PRESENT DT_NODE_HAS_STATUS(KFSW_WATCHDOG_NODE, okay)
 
 /* Feeding at a third of the timeout leaves room for two consecutive misses. */
-#define KFSW_WATCHDOG_FEED_DIVISOR 3U
 
 static struct k_spinlock watchdog_lock;
 static struct kfsw_platform_watchdog_info watchdog_state = {
@@ -194,28 +193,34 @@ int kfsw_platform_watchdog_feed(void)
 #endif
 }
 
-int kfsw_platform_watchdog_release(void)
-{
 #if KFSW_WATCHDOG_PRESENT
-	k_spinlock_key_t key;
+static int watchdog_stop_keepalive(enum kfsw_platform_watchdog_state next_state)
+{
+	k_spinlock_key_t key = k_spin_lock(&watchdog_lock);
 
-	if (!k_is_preempt_thread() || (k_current_get() == k_work_queue_thread_get(&k_sys_work_q))) {
-		return -EWOULDBLOCK;
-	}
-	key = k_spin_lock(&watchdog_lock);
 	if (watchdog_state.state != KFSW_PLATFORM_WATCHDOG_RUNNING) {
 		k_spin_unlock(&watchdog_lock, key);
 		return -EINVAL;
 	}
-	/* Revoked under the lock the handler feeds under, so no keep-alive feed
-	 * can happen after this returns, even from a handler already running:
-	 * it checks ownership inside the same lock. Nothing here waits, so the
-	 * handover is bounded by the spinlock alone. */
+	/* The handler feeds under this lock, so revoking ownership also stops
+	 * a handler already dispatched without waiting for cancellation.
+	 */
 	watchdog_state.keepalive_owned = false;
+	watchdog_state.state = (uint8_t)next_state;
 	k_spin_unlock(&watchdog_lock, key);
 
 	(void)k_work_cancel_delayable(&watchdog_keepalive);
 	return 0;
+}
+#endif
+
+int kfsw_platform_watchdog_release(void)
+{
+#if KFSW_WATCHDOG_PRESENT
+	if (!k_is_preempt_thread() || (k_current_get() == k_work_queue_thread_get(&k_sys_work_q))) {
+		return -EWOULDBLOCK;
+	}
+	return watchdog_stop_keepalive(KFSW_PLATFORM_WATCHDOG_RUNNING);
 #else
 	return -ENODEV;
 #endif
@@ -224,19 +229,7 @@ int kfsw_platform_watchdog_release(void)
 int kfsw_platform_watchdog_stop_feeding(void)
 {
 #if KFSW_WATCHDOG_PRESENT
-	k_spinlock_key_t key;
-
-	key = k_spin_lock(&watchdog_lock);
-	if (watchdog_state.state != KFSW_PLATFORM_WATCHDOG_RUNNING) {
-		k_spin_unlock(&watchdog_lock, key);
-		return -EINVAL;
-	}
-	watchdog_state.state = KFSW_PLATFORM_WATCHDOG_STARVED;
-	k_spin_unlock(&watchdog_lock, key);
-
-	/* Don't wait here; the handler checks the state before feeding. */
-	(void)k_work_cancel_delayable(&watchdog_keepalive);
-	return 0;
+	return watchdog_stop_keepalive(KFSW_PLATFORM_WATCHDOG_STARVED);
 #else
 	return -ENODEV;
 #endif

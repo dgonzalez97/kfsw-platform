@@ -31,8 +31,8 @@ static struct zms_fs store;
 K_MUTEX_DEFINE(store_lock);
 static uint8_t scan_buffer[256];
 
-/* Pinned Zephyr v4.4.0: empty ATE at the end of each physical sector.
- * Recognize only its framing, CRC and version; ZMS owns recovery and GC.
+/* Zephyr v4.4.3 stores an empty ATE at the end of each physical sector.
+ * Recognize only its framing, CRC and version. ZMS owns ATE recovery and GC.
  */
 static int recognize(const struct flash_area *area)
 {
@@ -77,6 +77,41 @@ static int recognize(const struct flash_area *area)
 	return recognized ? 0 : -EFAULT;
 }
 
+/* Zephyr v4.4.3 recovers data_wra from valid ATEs. A reset before the ATE
+ * leaves unreferenced data in the gap before ate_wra. Skip every programmed
+ * block in that gap without touching the next ATE or changing the media.
+ */
+static int skip_torn_write(const struct flash_area *area, size_t write_size)
+{
+	const uint32_t sector = store.data_wra >> 32;
+	const uint32_t start = (uint32_t)store.data_wra;
+	uint32_t end = (uint32_t)store.ate_wra;
+
+	if (sector >= store.sector_count || sector != store.ate_wra >> 32 || start > end ||
+	    end > store.sector_size - 3U * store.ate_size || start % write_size != 0U ||
+	    end % store.ate_size != 0U) {
+		return -EFAULT;
+	}
+
+	while (end > start) {
+		const uint32_t size = MIN(sizeof(scan_buffer), end - start);
+		const off_t offset = sector * store.sector_size + end - size;
+		int result = flash_area_read(area, offset, scan_buffer, size);
+
+		if (result != 0) {
+			return result;
+		}
+		for (uint32_t left = size; left > 0U; left--) {
+			if (scan_buffer[left - 1U] != 0xffU) {
+				store.data_wra += ROUND_UP(end - size + left - start, write_size);
+				return 0;
+			}
+		}
+		end -= size;
+	}
+	return 0;
+}
+
 int kfsw_storage_zms_open(void)
 {
 	const struct flash_area *area;
@@ -96,10 +131,19 @@ int kfsw_storage_zms_open(void)
 		result = -ENODEV;
 		goto close;
 	}
-	const size_t write_size = flash_get_write_block_size(area->fa_dev);
+	const struct flash_parameters *params = flash_get_parameters(area->fa_dev);
 
-	if (write_size == 0U || write_size > 32U || flash_area_erased_val(area) != 0xff) {
+	if (params == NULL || !(flash_params_get_erase_cap(params) & FLASH_ERASE_C_EXPLICIT) ||
+	    params->erase_value != 0xffU || !IS_POWER_OF_TWO(params->write_block_size) ||
+	    params->write_block_size > 32U) {
 		result = -ENOTSUP;
+		goto close;
+	}
+	const size_t write_size = params->write_block_size;
+
+	if (area->fa_size != DT_REG_SIZE(ZMS_PARTITION) || area->fa_off % write_size != 0U ||
+	    PHYSICAL_SECTOR_SIZE % ROUND_UP(ZMS_HEADER_SIZE, write_size) != 0U) {
+		result = -EINVAL;
 		goto close;
 	}
 	/* Check every erase page, including the partition end, before mounting. */
@@ -108,7 +152,8 @@ int kfsw_storage_zms_open(void)
 		if (result != 0) {
 			goto close;
 		}
-		if (page.start_offset != area->fa_off + offset ||
+		if (page.start_offset != area->fa_off + offset || page.size == 0U ||
+		    page.size > PHYSICAL_SECTOR_SIZE - offset % PHYSICAL_SECTOR_SIZE ||
 		    PHYSICAL_SECTOR_SIZE % page.size != 0U) {
 			result = -EINVAL;
 			goto close;
@@ -122,6 +167,10 @@ int kfsw_storage_zms_open(void)
 		store.sector_size = PHYSICAL_SECTOR_SIZE;
 		store.sector_count = 2U;
 		result = zms_mount(&store);
+		if (result == 0) {
+			result = skip_torn_write(area, write_size);
+			store.ready = result == 0;
+		}
 	}
 close:
 	flash_area_close(area);

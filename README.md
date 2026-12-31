@@ -22,6 +22,14 @@ layer sits below the parameter service.
 
 Full documentation is on the [K-FSW site](https://dgonzalez97.github.io/k-fsw/).
 
+## Configuration
+
+Under **K-FSW platform**, configure the boot store separately from the
+filesystem. The bootloader reads its record before LittleFS mounts.
+The watchdog submenu controls arming and the timeout. The reset note
+and supply monitor are under **Leave a note before restarting**.
+The sensor queue settings appear when a module selects the shared queue.
+
 ## Board implementations
 
 Board or SoC-specific implementations live only in `boards/<board>/`, with

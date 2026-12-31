@@ -28,8 +28,10 @@ bool kfsw_wallclock_is_present(void);
 /**
  * @brief Read the wall clock.
  *
- * @param[out] seconds Unix seconds.
+ * @param[out] seconds Unix seconds. Unchanged on failure.
  * @retval 0 Read, and the value had been set.
+ * @retval -EINVAL A NULL destination with an RTC configured.
+ * @retval -ERANGE Invalid calendar fields or a time before the epoch.
  * @retval -ENOTSUP No wall clock in this composition.
  * @retval -ENODATA The clock is running but was never set.
  * @retval <0 An errno from the driver.
@@ -39,9 +41,10 @@ int kfsw_wallclock_get(int64_t *seconds);
 /**
  * @brief Set the wall clock.
  *
- * @param seconds Unix seconds. Must be positive.
+ * @param seconds Non-negative Unix seconds.
  * @retval 0 Set.
- * @retval -EINVAL A time before the epoch.
+ * @retval -EINVAL A time before the epoch or a failed UTC conversion.
+ * @retval -ERANGE The conversion would truncate the timestamp.
  * @retval -ENOTSUP No wall clock in this composition.
  * @retval <0 An errno from the driver.
  */

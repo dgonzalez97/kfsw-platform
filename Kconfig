@@ -3,6 +3,8 @@ menu "K-FSW platform"
 DT_CHOSEN_KFSW_GOLDEN := kfsw,golden-partition
 DT_CHOSEN_KFSW_BUDGET := kfsw,boot-budget-partition
 
+menu "Boot attempts and recovery"
+
 config KFSW_MCUBOOT_HOOK
 	bool "Count attempts and start Golden inside MCUboot"
 	depends on MCUBOOT && (BOOT_SWAP_USING_OFFSET || (BOOT_FIRMWARE_LOADER && BOOT_FIRMWARE_LOADER_BOOT_MODE))
@@ -49,6 +51,8 @@ config KFSW_BOOT_STORE_HISTORY_MAX
 	  compiled maximum. Garbage collection bounds how much history the
 	  two pages actually keep.
 
+endmenu
+
 config KFSW_SEMIHOST
 	bool "Guarded debugger semihost sink"
 	default n
@@ -60,6 +64,8 @@ config KFSW_SEMIHOST
 	  An attached debugger does not prove a semihost handler is enabled.
 	  Enable the debugger handler before running this image. Never use in
 	  flight: every write halts the core and waits for the host.
+
+menu "Filesystems and persistent records"
 
 config KFSW_STORAGE
 	bool "K-FSW filesystem storage lifecycle"
@@ -122,7 +128,9 @@ config FS_LITTLEFS_FC_HEAP_SIZE
 	default 16640 if KFSW_STORAGE_ZMS_DISK
 	default 2304 if KFSW_STORAGE_TMP
 
-config KFSW_WATCHDOG
+endmenu
+
+menuconfig KFSW_WATCHDOG
 	bool "K-FSW hardware watchdog"
 	depends on WATCHDOG
 	help
@@ -149,9 +157,7 @@ config KFSW_WATCHDOG_AUTO_START
 	  workqueue and feeds the watchdog during application start-up.
 	  Turn this off to arm it later from the application.
 
-endmenu
-
-config KFSW_LASTWORDS
+menuconfig KFSW_LASTWORDS
 	bool "Leave a note before restarting"
 	select CRC
 	help
@@ -188,7 +194,8 @@ config KFSW_SENSOR_WORKQUEUE
 	  One static workqueue shared by sensor modules. Consumers select this
 	  instead of placing blocking sensor reads on the system workqueue.
 
-if KFSW_SENSOR_WORKQUEUE
+menu "Sensor workqueue"
+	depends on KFSW_SENSOR_WORKQUEUE
 
 config KFSW_SENSOR_WORKQUEUE_STACK_SIZE
 	int "Shared sensor workqueue stack size"
@@ -201,12 +208,14 @@ config KFSW_SENSOR_WORKQUEUE_STACK_SIZE
 config KFSW_SENSOR_WORKQUEUE_PRIORITY
 	int "Shared sensor workqueue priority"
 	default 5
-	range 2 15
+	range 2 14
 	help
 	  Lower scheduling priority than the CSP router and health work. All
 	  consumers run serially, so a blocked driver delays other sensors.
 
-endif # KFSW_SENSOR_WORKQUEUE
+endmenu
 
 rsource "boards/nucleo_l496zg/Kconfig"
 rsource "boards/native_sim/Kconfig"
+
+endmenu
