@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <string.h>
 
 #include <zephyr/drivers/flash.h>
 #if CONFIG_KFSW_STORAGE_ZMS
@@ -15,13 +16,16 @@
 #if CONFIG_KFSW_STORAGE_ZMS
 #define STORE_ID KFSW_STORAGE_ZMS_BUDGET_ID
 #define ENTRY_ID KFSW_STORAGE_ZMS_ENTRY_ID
+#define ROUTES_ID KFSW_STORAGE_ZMS_ROUTES_ID
 #else
 #define STORE_NODE DT_CHOSEN(kfsw_boot_budget_partition)
 #define STORE_ID 1U
 #define ENTRY_ID 3U
+#define ROUTES_ID 4U
 #endif
 #define ENTRY_SIZE 10U
 #define RECORD_SIZE 8U
+#define ROUTES_RECORD_SIZE (2U + 2U * KFSW_BOOT_STORE_ROUTES_SIZE + 4U)
 
 #if !CONFIG_KFSW_STORAGE_ZMS
 BUILD_ASSERT(!IS_ENABLED(CONFIG_NVS_INIT_BAD_MEMORY_REGION),
@@ -31,8 +35,8 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_NVS_INIT_BAD_MEMORY_REGION),
 #define NVS_ENTRY_SIZE 8U
 #define NVS_MARKER_ID 0xffffU
 #define WRITE_ATTEMPTS 4U
-/* More than one attempt at both records and the marker takes. */
-#define COLLECTION_ROOM 384U
+/* More than one attempt at the three records and the marker takes. */
+#define COLLECTION_ROOM 640U
 
 static struct nvs_fs store;
 
@@ -130,6 +134,8 @@ static int finish_collection(void)
 {
 	const uint32_t page = store.ate_wra >> PAGE_SHIFT;
 	const uint8_t marker = 0U;
+	/* The routes are too large for the early boot stack. */
+	static struct kfsw_boot_routes routes;
 	struct kfsw_boot_entry entry;
 	uint8_t left;
 	uint8_t maximum;
@@ -140,9 +146,11 @@ static int finish_collection(void)
 	}
 	const int budget_read = kfsw_boot_store_read(&left, &maximum);
 	const int entry_read = kfsw_boot_store_read_entry(&entry);
+	const int routes_read = kfsw_boot_store_read_routes(&routes);
 
 	if ((budget_read != 0 && budget_read != -ENOENT && budget_read != -EBADMSG) ||
-	    (entry_read != 0 && entry_read != -ENOENT && entry_read != -EBADMSG)) {
+	    (entry_read != 0 && entry_read != -ENOENT && entry_read != -EBADMSG) ||
+	    (routes_read != 0 && routes_read != -ENOENT && routes_read != -EBADMSG)) {
 		return -EIO;
 	}
 	for (unsigned int attempt = 0U; attempt < WRITE_ATTEMPTS && result != 0; attempt++) {
@@ -151,8 +159,10 @@ static int finish_collection(void)
 		}
 		/* NVS skips a value equal to the old page's, unless deleted first. */
 		if (nvs_delete(&store, STORE_ID) != 0 || nvs_delete(&store, ENTRY_ID) != 0 ||
+		    nvs_delete(&store, ROUTES_ID) != 0 ||
 		    (budget_read == 0 && kfsw_boot_store_write(left, maximum) != 0) ||
-		    (entry_read == 0 && kfsw_boot_store_write_entry(&entry) != 0)) {
+		    (entry_read == 0 && kfsw_boot_store_write_entry(&entry) != 0) ||
+		    (routes_read == 0 && kfsw_boot_store_write_routes(&routes) != 0)) {
 			continue;
 		}
 		/* A mount takes page 1 for unused when its first entry is erased. */
@@ -310,4 +320,64 @@ int kfsw_boot_store_write_entry(const struct kfsw_boot_entry *entry)
 	sys_put_le16(entry->entries, &record[4]);
 	sys_put_le32(crc32_ieee(record, 6U), &record[6]);
 	return write_record(ENTRY_ID, record, sizeof(record));
+}
+
+/* Serialized here: 'R', version, both tables, CRC. Callers run one at a time. */
+static uint8_t routes_record[ROUTES_RECORD_SIZE];
+
+static bool routes_record_valid(ssize_t length)
+{
+	const char *kept = (const char *)&routes_record[2];
+	const char *tried = &kept[KFSW_BOOT_STORE_ROUTES_SIZE];
+
+	return length == ROUTES_RECORD_SIZE && routes_record[0] == 'R' && routes_record[1] == 1U &&
+	       sys_get_le32(&routes_record[ROUTES_RECORD_SIZE - 4U]) ==
+		       crc32_ieee(routes_record, ROUTES_RECORD_SIZE - 4U) &&
+	       memchr(kept, '\0', KFSW_BOOT_STORE_ROUTES_SIZE) != NULL &&
+	       memchr(tried, '\0', KFSW_BOOT_STORE_ROUTES_SIZE) != NULL;
+}
+
+int kfsw_boot_store_read_routes(struct kfsw_boot_routes *routes)
+{
+	ssize_t result;
+
+	if (!store_ready()) {
+		return -ENODEV;
+	}
+	for (uint16_t age = 0U; age <= CONFIG_KFSW_BOOT_STORE_HISTORY_MAX; age++) {
+		result = read_record(ROUTES_ID, routes_record, sizeof(routes_record), age);
+		if (result == -ENOENT) {
+			return age == 0U ? -ENOENT : -EBADMSG;
+		}
+		if (result < 0) {
+			return (int)result;
+		}
+		if (routes_record_valid(result)) {
+			memcpy(routes->kept, &routes_record[2], sizeof(routes->kept));
+			memcpy(routes->tried, &routes_record[2U + sizeof(routes->kept)],
+			       sizeof(routes->tried));
+			return 0;
+		}
+	}
+	return -EBADMSG;
+}
+
+int kfsw_boot_store_write_routes(const struct kfsw_boot_routes *routes)
+{
+	if (memchr(routes->kept, '\0', sizeof(routes->kept)) == NULL ||
+	    memchr(routes->tried, '\0', sizeof(routes->tried)) == NULL) {
+		return -EINVAL;
+	}
+	if (!store_ready()) {
+		return -ENODEV;
+	}
+	/* Nothing after a terminator, so equal tables wear no flash. */
+	memset(routes_record, 0, sizeof(routes_record));
+	routes_record[0] = 'R';
+	routes_record[1] = 1U;
+	strcpy((char *)&routes_record[2], routes->kept);
+	strcpy((char *)&routes_record[2U + sizeof(routes->kept)], routes->tried);
+	sys_put_le32(crc32_ieee(routes_record, ROUTES_RECORD_SIZE - 4U),
+		     &routes_record[ROUTES_RECORD_SIZE - 4U]);
+	return write_record(ROUTES_ID, routes_record, sizeof(routes_record));
 }
