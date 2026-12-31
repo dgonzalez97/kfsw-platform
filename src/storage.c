@@ -172,6 +172,29 @@ int kfsw_storage_init(void)
 	return result;
 }
 
+/* Mount the volume, and format it if it cannot be mounted. */
+static int mount_or_format(void)
+{
+	int result;
+
+	kfsw_storage_mount_point.flags = STORAGE_FLAGS & ~FS_MOUNT_FLAG_NO_FORMAT;
+	result = storage_mount_filesystem();
+	kfsw_storage_mount_point.flags = STORAGE_FLAGS;
+	kfsw_storage_ready = result == 0;
+	return result;
+}
+
+static int release_disk(void)
+{
+#if CONFIG_KFSW_STORAGE_ZMS_DISK
+	bool force = true;
+
+	return disk_access_ioctl(KFSW_STORAGE_ZMS_DISK_NAME, DISK_IOCTL_CTRL_DEINIT, &force);
+#else
+	return 0;
+#endif
+}
+
 int kfsw_storage_mount(void)
 {
 	bool is_erased;
@@ -208,21 +231,59 @@ int kfsw_storage_mount(void)
 		goto out;
 	}
 
-	kfsw_storage_mount_point.flags = STORAGE_FLAGS & ~FS_MOUNT_FLAG_NO_FORMAT;
-	result = storage_mount_filesystem();
-	kfsw_storage_mount_point.flags = STORAGE_FLAGS;
-	if (result == 0) {
-		kfsw_storage_ready = true;
-	}
+	result = mount_or_format();
 
 out:
-#if CONFIG_KFSW_STORAGE_ZMS_DISK
 	if (result != 0) {
-		bool force = true;
-
-		disk_access_ioctl(KFSW_STORAGE_ZMS_DISK_NAME, DISK_IOCTL_CTRL_DEINIT, &force);
+		(void)release_disk();
 	}
-#endif
+	k_mutex_unlock(&kfsw_storage_lock);
+	return result;
+}
+
+/*
+ * Format in place, with the volume still mounted for Zephyr. The filesystem lock
+ * is held from the check for open files to the new mount, so no other thread can
+ * open or write a file in between.
+ */
+static int format_mounted(void)
+{
+	struct fs_littlefs *fs = &kfsw_storage_littlefs;
+	int result;
+
+	k_mutex_lock(&fs->mutex, K_FOREVER);
+	if (fs->lfs.mlist != NULL) {
+		k_mutex_unlock(&fs->mutex);
+		return -EBUSY;
+	}
+	(void)lfs_unmount(&fs->lfs);
+	result = lfs_format(&fs->lfs, &fs->cfg);
+	if (result == 0) {
+		result = lfs_mount(&fs->lfs, &fs->cfg);
+	}
+	k_mutex_unlock(&fs->mutex);
+	return (result == 0) ? 0 : -EIO;
+}
+
+int kfsw_storage_format(void)
+{
+	int result;
+
+	k_mutex_lock(&kfsw_storage_lock, K_FOREVER);
+	result = storage_init_locked();
+	if ((result == 0) && !kfsw_storage_ready) {
+		result = mount_or_format();
+	}
+	if (result == 0) {
+		result = format_mounted();
+		if ((result != 0) && (result != -EBUSY)) {
+			(void)fs_unmount(&kfsw_storage_mount_point);
+			kfsw_storage_ready = false;
+		}
+	}
+	if (!kfsw_storage_ready) {
+		(void)release_disk();
+	}
 	k_mutex_unlock(&kfsw_storage_lock);
 	return result;
 }
@@ -236,12 +297,7 @@ int kfsw_storage_unmount(void)
 		result = fs_unmount(&kfsw_storage_mount_point);
 		if (result == 0) {
 			kfsw_storage_ready = false;
-#if CONFIG_KFSW_STORAGE_ZMS_DISK
-			bool force = true;
-
-			result = disk_access_ioctl(KFSW_STORAGE_ZMS_DISK_NAME,
-						   DISK_IOCTL_CTRL_DEINIT, &force);
-#endif
+			result = release_disk();
 		}
 	}
 	k_mutex_unlock(&kfsw_storage_lock);

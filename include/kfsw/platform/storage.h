@@ -68,6 +68,19 @@ int kfsw_storage_mount(void);
  */
 int kfsw_storage_unmount(void);
 
+/**
+ * @brief Empty the K-FSW storage volume, or repair one that does not mount.
+ *
+ * Every file is lost and the volume is mounted afterwards. Only the filesystem is
+ * written: with CONFIG_KFSW_STORAGE_ZMS_DISK the boot records that share its
+ * partition stay. Other threads wait while it runs, and then find no files.
+ *
+ * @retval 0 The volume is empty and mounted.
+ * @retval -EBUSY A file or directory is open; nothing was changed.
+ * @return Another negative errno value on failure; the volume is then not mounted.
+ */
+int kfsw_storage_format(void);
+
 /** @return true when the K-FSW volume is mounted and usable. */
 bool kfsw_storage_is_ready(void);
 
