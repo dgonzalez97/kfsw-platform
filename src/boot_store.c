@@ -95,6 +95,16 @@ static int write_record(uint32_t id, const uint8_t *record, size_t size)
 #endif
 }
 
+static bool valid_budget(uint8_t left, uint8_t maximum)
+{
+	return (maximum == 3U || maximum == 5U || maximum == 10U) && left <= maximum;
+}
+
+static bool valid_entry(uint8_t image, uint8_t reason)
+{
+	return image <= KFSW_BOOT_GOLDEN && reason <= KFSW_BOOT_REASON_PRIMARY_INVALID;
+}
+
 static bool budget_record_valid(const uint8_t *record, ssize_t length)
 {
 	if (length != RECORD_SIZE) {
@@ -104,8 +114,7 @@ static bool budget_record_valid(const uint8_t *record, ssize_t length)
 	const uint8_t maximum = record[3];
 
 	return record[0] == 'B' && record[1] == 1U &&
-	       sys_get_le32(&record[4]) == crc32_ieee(record, 4U) &&
-	       (maximum == 3U || maximum == 5U || maximum == 10U) && left <= maximum;
+	       sys_get_le32(&record[4]) == crc32_ieee(record, 4U) && valid_budget(left, maximum);
 }
 
 /*
@@ -146,6 +155,9 @@ int kfsw_boot_store_write(uint8_t left, uint8_t maximum)
 	if (!store_ready()) {
 		return -ENODEV;
 	}
+	if (!valid_budget(left, maximum)) {
+		return -EINVAL;
+	}
 	sys_put_le32(crc32_ieee(record, 4U), &record[4]);
 	return write_record(STORE_ID, record, sizeof(record));
 }
@@ -167,8 +179,7 @@ int kfsw_boot_store_read_entry(struct kfsw_boot_entry *entry)
 			return (int)result;
 		}
 		if (result == ENTRY_SIZE && record[0] == 'G' && record[1] == 2U &&
-		    record[2] <= KFSW_BOOT_GOLDEN &&
-		    record[3] <= KFSW_BOOT_REASON_PRIMARY_INVALID &&
+		    valid_entry(record[2], record[3]) &&
 		    sys_get_le32(&record[6]) == crc32_ieee(record, 6U)) {
 			entry->last_image = record[2];
 			entry->reason = record[3];
@@ -185,6 +196,9 @@ int kfsw_boot_store_write_entry(const struct kfsw_boot_entry *entry)
 
 	if (!store_ready()) {
 		return -ENODEV;
+	}
+	if (!valid_entry(entry->last_image, entry->reason)) {
+		return -EINVAL;
 	}
 	sys_put_le16(entry->entries, &record[4]);
 	sys_put_le32(crc32_ieee(record, 6U), &record[6]);

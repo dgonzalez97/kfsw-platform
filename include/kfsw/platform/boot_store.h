@@ -44,6 +44,7 @@ int kfsw_boot_store_read(uint8_t *left, uint8_t *maximum);
  * @param maximum Size of the budget.
  *
  * @retval 0 Written.
+ * @retval -EINVAL Unsupported maximum or remaining attempts above the maximum.
  * @return A negative errno on failure.
  */
 int kfsw_boot_store_write(uint8_t left, uint8_t maximum);
@@ -67,6 +68,7 @@ int kfsw_boot_store_read_entry(struct kfsw_boot_entry *entry);
  * @param entry The evidence to write.
  *
  * @retval 0 Written.
+ * @retval -EINVAL Unknown image or recovery reason.
  * @return A negative errno on failure.
  */
 int kfsw_boot_store_write_entry(const struct kfsw_boot_entry *entry);
